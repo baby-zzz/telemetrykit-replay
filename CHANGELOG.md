@@ -3,3 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-13
+
+### Added
+- Self-hosted `rrweb` v2 session replay ingest service (`server.js`, `lib.js`) with OIDC/Keycloak RS256 session handshake, HMAC-SHA256 upload tokens, gzip chunk storage, retention sweeps, Keep/Unkeep, per-issuer sample rates (`REPLAY_SAMPLE_RATES`), and fail-closed privacy tripwires.
+- Paginated session replay browser and player (`public/`) with date/platform/environment filters, translucent fingertip touch indicators, CSS phone frame for mobile sessions, dynamic portrait ↔ landscape switching, instant `skipInactive`, built-in `data-tk-icon` SVGs, and server-side `assets.json` overrides (`REPLAY_ASSETS_DIR`).
+- Zero-build Grafana 13+ App Plugin (`grafana-plugin/`, `telemetrykit-replay-app`).
+- GitHub Actions CI and release artifact packaging workflows.
