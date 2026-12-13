@@ -130,7 +130,7 @@ test('ingest: session, chunks, caps, playback API, retention', async () => {
     assert.equal((await startSession(base, 'sess0001', jwt(good({ sub: 'user-2' })))).status, 403);
 
     // per-session byte cap
-    const big = gz(Array.from({ length: 50 }, (_, i) => ({ type: 3, timestamp: 2000 + i, data: { r: crypto.randomBytes(64).toString('hex') } })));
+    const big = gz(Array.from({ length: 80 }, (_, i) => ({ type: 3, timestamp: 2000 + i, data: { r: crypto.randomBytes(64).toString('hex') } })));
     assert.equal((await upload(base, token, 2, big)).status, 429);
 
     // per-user daily cap (2 in this test)
