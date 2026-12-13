@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
   "type": "app",
-  "name": "Session Replay",
+  "name": "TelemetryKit Replay",
   "id": "telemetrykit-replay-app",
   "autoEnabled": true,
   "info": {
@@ -20,7 +20,7 @@
   "includes": [
     {
       "type": "page",
-      "name": "Session Replay",
+      "name": "TelemetryKit Replay",
       "path": "/a/telemetrykit-replay-app",
       "addToNav": true,
       "defaultNav": true,

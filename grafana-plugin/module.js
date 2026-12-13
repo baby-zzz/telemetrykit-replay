@@ -31,7 +31,7 @@ define(['@grafana/data', 'react'], function (data, React) {
   function ReplayPage(props) {
     return createElement('iframe', {
       src: buildReplaySrc(props),
-      title: 'Session Replay',
+      title: 'TelemetryKit Replay',
       style: {
         width: '100%',
         height: '100%',
