@@ -1,0 +1,92 @@
+name: Release
+
+# Releases are cut from the maintainers' Forgejo repository by Baby Zzz's Jenkins (Libraries - Release), which
+# pushes the vX.Y.Z tag and creates the GitHub Release. This workflow verifies the release commit, runs the tests,
+# builds the release artifacts, and attaches them (with SHA256SUMS) to that GitHub Release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to package and attach (e.g. v0.1.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Resolve tag
+        id: version
+        run: |
+          tag="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}"
+          version="${tag#v}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag '$tag' must be vX.Y.Z" >&2; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.version.outputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Verify manifest versions
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const want = process.env.VERSION;
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const plugin = JSON.parse(fs.readFileSync("grafana-plugin/plugin.json", "utf8"));
+            for (const [label, got] of [
+              ["package.json", pkg.version],
+              ["package-lock.json", lock.version],
+              ["package-lock.json packages[\"\"]", lock.packages?.[""]?.version],
+              ["grafana-plugin/plugin.json", plugin.info?.version],
+            ]) {
+              if (got !== want) {
+                console.error(`${label} version is ${got}, expected ${want}`);
+                process.exit(1);
+              }
+            }
+          '
+
+      - name: Install
+        run: npm ci
+
+      - name: Syntax check
+        run: node --check server.js && node --check lib.js && node --check public/player.js && node --check grafana-plugin/module.js
+
+      - name: Test
+        run: npm test
+
+      - name: Build release artifacts
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          tag="${{ steps.version.outputs.tag }}"
+          mkdir -p dist stage/telemetrykit-replay-app/img
+          git archive --format=tar --prefix="telemetrykit-replay-${tag}/" HEAD -- \
+            package.json package-lock.json server.js lib.js public LICENSE README.md CHANGELOG.md \
+            | gzip -n -9 > "dist/telemetrykit-replay-${tag}.tar.gz"
+          cp grafana-plugin/plugin.json grafana-plugin/module.js stage/telemetrykit-replay-app/
+          cp grafana-plugin/img/logo.svg stage/telemetrykit-replay-app/img/
+          (cd stage && zip -qr "../dist/telemetrykit-replay-grafana-plugin-${tag}.zip" telemetrykit-replay-app)
+          (cd dist && sha256sum "telemetrykit-replay-${tag}.tar.gz" "telemetrykit-replay-grafana-plugin-${tag}.zip" > SHA256SUMS)
+          ls -l dist
+          cat dist/SHA256SUMS
+
+      - name: Attach artifacts to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ steps.version.outputs.tag }}" dist/* --clobber

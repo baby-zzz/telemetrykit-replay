@@ -15,3 +15,17 @@ Instructions for coding agents (and humans) working on TelemetryKit Replay.
 ## Checks
 - `node --check server.js && node --check lib.js && node --check public/player.js && node --check grafana-plugin/module.js`
 - `npm test` must pass with 0 failures.
+- CI: GitHub Actions (`.github/workflows/ci.yml`).
+
+## Releases
+- Development happens on the maintainers' own Git server; GitHub is the public mirror. Releases are cut there by a
+  release job, never on GitHub: it derives the next version from the Conventional Commits since the last `vX.Y.Z` tag
+  (`feat` bumps the minor version, `fix`/`perf` the patch; before 1.0 a breaking `!` bumps the minor), writes the
+  `CHANGELOG.md` section and updates the versions in `package.json`, `package-lock.json`, `grafana-plugin/plugin.json`,
+  and any version strings marked `x-release-please-version` / `x-release-please-start-version`, commits
+  `chore(release): vX.Y.Z [skip ci]`, tags, runs the tests and, after an approval, pushes to GitHub and creates the
+  GitHub Release with the notes.
+- On GitHub, `.github/workflows/release.yml` runs on the published release, verifies the manifest versions and tests,
+  and attaches `telemetrykit-replay-vX.Y.Z.tar.gz`, `telemetrykit-replay-grafana-plugin-vX.Y.Z.zip`, and `SHA256SUMS`.
+- Don't edit versions or the changelog by hand, and keep the version markers.
+- Contributions on GitHub are welcome as pull requests; maintainers bring merged changes into the main repository.
