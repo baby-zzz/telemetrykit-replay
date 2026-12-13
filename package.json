@@ -1,0 +1,17 @@
+{
+  "name": "telemetrykit-replay",
+  "version": "0.1.0",
+  "license": "ISC",
+  "type": "module",
+  "description": "Self-hosted rrweb v2 session replay ingest, player, and Grafana app plugin for TelemetryKit (Android, iOS, and web)",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "rrweb-player": "2.1.7"
+  }
+}

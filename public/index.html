@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Session Replay</title>
+    <link rel="stylesheet" href="assets/rrweb-player.css" />
+    <style>
+      :root {
+        --bg: #111217;
+        --panel: #181b1f;
+        --panel-hover: #1f2329;
+        --input-bg: #14161a;
+        --text: #d8d9da;
+        --muted: #8e949c;
+        --accent: #6e9fff;
+        --accent-bg: #26406b;
+        --border: #2c3235;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 16px;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.45 system-ui, -apple-system, sans-serif;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      header {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      h1 {
+        font-size: 18px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 12px;
+        align-items: flex-end;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+      }
+      .filters[hidden] {
+        display: none;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .field label {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .presets {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+      }
+      .checkbox-field {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      input,
+      select,
+      button {
+        background: var(--input-bg);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        padding: 4px 8px;
+        height: 28px;
+        font: inherit;
+      }
+      input[type='checkbox'] {
+        width: auto;
+        height: auto;
+        padding: 0;
+        margin: 0;
+      }
+      button {
+        cursor: pointer;
+        background: var(--panel-hover);
+      }
+      button:hover:not(:disabled) {
+        border-color: var(--accent);
+      }
+      button.primary {
+        background: var(--accent-bg);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button.preset.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .pager {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        padding: 8px 0;
+      }
+      .pager-controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .pager-info,
+      .page-label {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .page-label {
+        padding: 0 4px;
+        color: var(--text);
+      }
+      .table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--panel);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        background: var(--panel);
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+      th {
+        font-weight: 600;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      tbody tr:hover {
+        background: var(--panel-hover);
+      }
+      tbody tr:last-child td {
+        border-bottom: none;
+      }
+      td.num {
+        font-variant-numeric: tabular-nums;
+      }
+      td.mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      .empty-cell {
+        text-align: center;
+        padding: 24px 12px;
+        color: var(--muted);
+      }
+      #meta {
+        margin-bottom: 12px;
+      }
+      .player-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        padding: 8px 12px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+      }
+      .back-link {
+        font-weight: 600;
+      }
+      #player {
+        display: inline-block;
+      }
+      .rr-player {
+        background: #fff;
+      }
+      .rr-player__frame {
+        position: relative;
+      }
+      .replayer-mouse.touch-device {
+        display: none !important;
+      }
+      .tk-tap-overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+        z-index: 20;
+      }
+      .tk-tap {
+        position: absolute;
+        width: 44px;
+        height: 44px;
+        margin-left: -22px;
+        margin-top: -22px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.42);
+        border: 2px solid rgba(255, 255, 255, 0.92);
+        box-shadow:
+          0 0 0 1.5px rgba(15, 23, 42, 0.42),
+          0 2px 10px rgba(0, 0, 0, 0.48),
+          inset 0 0 8px rgba(110, 159, 255, 0.35);
+        pointer-events: none;
+        transform: scale(0.72);
+        opacity: 0.95;
+        animation: tk-tap-ripple 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      @keyframes tk-tap-ripple {
+        0% {
+          transform: scale(0.72);
+          opacity: 0.98;
+        }
+        30% {
+          transform: scale(1);
+          opacity: 0.92;
+        }
+        100% {
+          transform: scale(1.32);
+          opacity: 0;
+        }
+      }
+      .mobile-player {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .mobile-player .rr-player {
+        width: auto !important;
+        height: auto !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        float: none !important;
+        border-radius: 0 !important;
+      }
+      .mobile-player .rr-controller {
+        width: calc(100% - 12px);
+        min-width: 320px;
+        border-radius: 6px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      }
+      /* Generic phone frame (ported from website/src/components/PhoneScreenshot.vue; scaled by shorter side --phone-short) */
+      .phone-device {
+        --u: calc(var(--phone-short, 100cqw) / 100);
+        --rim: max(1px, calc(0.4 * var(--u)));
+        --band: max(1px, calc(1.1 * var(--u)));
+        --bezel: max(3px, calc(2.3 * var(--u)));
+        --radius: calc(16.4 * var(--u));
+        position: relative;
+        display: inline-block;
+        box-sizing: border-box;
+        container-type: inline-size;
+        width: var(--phone-width, 100%);
+        max-width: 100%;
+        margin: 4px 6px;
+      }
+      .phone-frame {
+        position: relative;
+        box-sizing: border-box;
+        padding: var(--band);
+        background: #272727;
+        border: var(--rim) solid #78787a;
+        border-radius: var(--radius);
+        box-shadow:
+          0 0 0 max(1px, calc(0.25 * var(--u))) rgba(120, 120, 122, 0.35),
+          inset 0 0 0 max(0.5px, calc(0.15 * var(--u))) #1c1c1c,
+          0 16px 40px rgba(0, 0, 0, 0.5);
+      }
+      .phone-screen {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        height: auto;
+        overflow: hidden;
+        background: #000;
+        border: var(--bezel) solid #000;
+        border-radius: calc(var(--radius) - var(--rim) - var(--band));
+      }
+      .phone-button {
+        position: absolute;
+        width: max(2px, calc(0.9 * var(--u)));
+        background: linear-gradient(to right, #4a4a4c, #78787a, #4a4a4c);
+        border: max(0.5px, calc(0.15 * var(--u))) solid #5c5c5e;
+        box-sizing: border-box;
+      }
+      .phone-button-action,
+      .phone-button-volume-up,
+      .phone-button-volume-down {
+        left: calc(0.2 * var(--u) - max(2px, calc(0.9 * var(--u))));
+        border-radius: max(1px, calc(0.5 * var(--u))) 0 0 max(1px, calc(0.5 * var(--u)));
+      }
+      .phone-button-power {
+        right: calc(0.2 * var(--u) - max(2px, calc(0.9 * var(--u))));
+        border-radius: 0 max(1px, calc(0.5 * var(--u))) max(1px, calc(0.5 * var(--u))) 0;
+        top: calc(59.4 * var(--u));
+        height: calc(23.4 * var(--u));
+      }
+      .phone-button-action {
+        top: calc(35.5 * var(--u));
+        height: calc(8.8 * var(--u));
+      }
+      .phone-button-volume-up {
+        top: calc(49.5 * var(--u));
+        height: calc(15.7 * var(--u));
+      }
+      .phone-button-volume-down {
+        top: calc(67.8 * var(--u));
+        height: calc(15.6 * var(--u));
+      }
+      .phone-device.phone-landscape {
+        margin: 6px 4px;
+      }
+      .phone-device.phone-landscape .phone-button {
+        width: auto;
+        height: max(2px, calc(0.9 * var(--u)));
+        background: linear-gradient(to bottom, #4a4a4c, #78787a, #4a4a4c);
+      }
+      .phone-device.phone-landscape .phone-button-action,
+      .phone-device.phone-landscape .phone-button-volume-up,
+      .phone-device.phone-landscape .phone-button-volume-down {
+        top: auto;
+        right: auto;
+        bottom: calc(0.2 * var(--u) - max(2px, calc(0.9 * var(--u))));
+        border-radius: 0 0 max(1px, calc(0.5 * var(--u))) max(1px, calc(0.5 * var(--u)));
+      }
+      .phone-device.phone-landscape .phone-button-power {
+        right: auto;
+        bottom: auto;
+        top: calc(0.2 * var(--u) - max(2px, calc(0.9 * var(--u))));
+        left: calc(59.4 * var(--u));
+        width: calc(23.4 * var(--u));
+        border-radius: max(1px, calc(0.5 * var(--u))) max(1px, calc(0.5 * var(--u))) 0 0;
+      }
+      .phone-device.phone-landscape .phone-button-action {
+        left: calc(35.5 * var(--u));
+        width: calc(8.8 * var(--u));
+      }
+      .phone-device.phone-landscape .phone-button-volume-up {
+        left: calc(49.5 * var(--u));
+        width: calc(15.7 * var(--u));
+      }
+      .phone-device.phone-landscape .phone-button-volume-down {
+        left: calc(67.8 * var(--u));
+        width: calc(15.6 * var(--u));
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1><a id="home-link" href="./">Session replay</a></h1>
+      <span class="muted" id="status"></span>
+    </header>
+    <form id="filters" class="filters" hidden>
+      <div class="field">
+        <label for="filter-from">From</label>
+        <input id="filter-from" name="from" type="datetime-local" />
+      </div>
+      <div class="field">
+        <label for="filter-to">To</label>
+        <input id="filter-to" name="to" type="datetime-local" />
+      </div>
+      <div class="field">
+        <label>Range</label>
+        <div class="presets">
+          <button type="button" class="preset" data-preset="24h">24h</button>
+          <button type="button" class="preset" data-preset="7d">7d</button>
+          <button type="button" class="preset" data-preset="all">All</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="filter-platform">Platform</label>
+        <select id="filter-platform" name="platform">
+          <option value="">All platforms</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filter-env">Env</label>
+        <select id="filter-env" name="env">
+          <option value="">All environments</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filter-session">Session ID</label>
+        <input id="filter-session" name="session" placeholder="session_id" size="16" />
+      </div>
+      <div class="field">
+        <label for="filter-user">User ID</label>
+        <input id="filter-user" name="user" placeholder="user_id" size="18" />
+      </div>
+      <label class="checkbox-field" for="filter-kept">
+        <input id="filter-kept" name="kept" type="checkbox" />
+        <span>Kept only</span>
+      </label>
+      <div class="actions">
+        <button type="submit" class="primary">Apply</button>
+        <button type="button" id="filter-reset">Reset</button>
+      </div>
+    </form>
+    <div id="meta"></div>
+    <div id="player"></div>
+    <div id="list"></div>
+    <script src="assets/rrweb-player.js"></script>
+    <script src="player.js"></script>
+  </body>
+</html>
