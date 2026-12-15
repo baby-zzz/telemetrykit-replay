@@ -12,8 +12,9 @@ Made by [Baby Zzz's](https://babyzzz.app/open-source).
 - **Mobile & web player UI (`public/`):**
   - Paginated session browser (newest first) with date range (`From`/`To` + `24h`/`7d`/`All`), platform, environment, user, and kept filters.
   - Translucent fingertip touch indicators, CSS phone frame for `ios`/`android` sessions, dynamic portrait ↔ landscape switching, and instant inactive-gap skipping.
-  - Built-in 24×24 SVG icon rendering for `data-tk-icon` plus configurable server-side `assets.json` logo/icon/style overrides (`REPLAY_ASSETS_DIR`) so clients never send image bytes.
-- **Grafana App Plugin (`grafana-plugin/`):** Zero-build Grafana 13+ App Plugin (`telemetrykit-replay-app`) adding a **TelemetryKit Replay** entry to Grafana's main sidebar that embeds `/replay/` on the same origin.
+  - Built-in 24×24 SVG icon rendering for `data-tk-icon` plus configurable server-side `assets.json` logo/icon/style overrides (`REPLAY_ASSETS_DIR`) so clients never send image bytes. An entry may carry `light` and `dark` overrides (icon and styles) that apply to recordings of that theme (`data-tk-theme`, else the snapshot's background).
+  - Session logs panel beside the replay: the session's Faro logs from Loki (through Grafana's data source proxy, with the viewer's own Grafana session; Loki data source uid `loki`, lines labelled `source="faro"`), highlighted in sync with playback, with details, hot keys, and a shareable URL.
+- **Grafana App Plugin (`grafana-plugin/`):** Zero-build Grafana 13+ App Plugin (`telemetrykit-replay-app`) adding a **TelemetryKit Replay** entry to Grafana's main sidebar that embeds `/replay/` on the same origin. The player's navigation is mirrored into Grafana's URL (refresh, links, Back/Forward). Its **Assets** configuration page edits the brand assets in Grafana (see "Brand assets in Grafana").
 
 ## Configuration
 
@@ -279,11 +280,23 @@ apps:
 
 Then restart Grafana (`sudo systemctl restart grafana-server`). **TelemetryKit Replay** appears in Grafana's main sidebar at `/a/telemetrykit-replay-app`.
 
+### Brand assets in Grafana
+
+Grafana org admins can edit the player's brand assets under **Administration → Plugins and data → Plugins → TelemetryKit Replay → Assets**, instead of (or on top of) `REPLAY_ASSETS_DIR`:
+
+- **Files:** upload SVG, PNG or WebP files (at most 256 KB each, 2 MB and 50 files in all). They are stored as data URIs in the plugin's settings (`jsonData.files`) in Grafana's database.
+- **Entries:** the same entries as `assets.json` (`file`, `fit`, `icon`, `background`, `color`, `border`, `borderRadius`, `light`, `dark`), edited as JSON with a preview, in `jsonData.assets`.
+- **Import and export:** import the replay server's manifest and files (to start from `REPLAY_ASSETS_DIR`) or a JSON export; export as JSON, or as a provisioning file with these settings.
+
+The player reads the plugin settings with the viewer's Grafana session (`GET /api/plugins/telemetrykit-replay-app/settings`) and merges them over the replay server's manifest: an entry or file saved in Grafana replaces the server's of the same key or name, the rest still come from the server. It validates every value again before using it. Outside Grafana the server's manifest alone applies.
+
+A provisioning file that configures the app makes Grafana write its `jsonData` over the saved settings every time Grafana starts, so edits made on the page are lost at the next restart. Either keep the settings in the provisioning file (**Download provisioning file** on the page gives one with the current settings), or rely on the plugin's `autoEnabled` and remove the provisioning file.
+
 ## Development & Tests
 
 ```sh
 npm ci
-node --check server.js && node --check lib.js && node --check public/player.js && node --check grafana-plugin/module.js
+node --check server.js && node --check lib.js && node --check public/player.js && node --check public/session-logs.js && node --check public/asset-config.js && node --check grafana-plugin/module.js
 npm test
 ```
 

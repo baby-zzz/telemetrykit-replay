@@ -1,0 +1,153 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import '../public/session-logs.js';
+
+const SL = globalThis.SessionLogs;
+const ts = (s, extra = '') => `timestamp="${s}" ${extra}`;
+
+test('parseLogfmt: bare, quoted, escaped and valueless keys', () => {
+  const o = SL.parseLogfmt('a=1 b="two words" c="say \\"hi\\"" d e= f="x\\ny" path=https://x/y?z=1');
+  assert.equal(o.a, '1');
+  assert.equal(o.b, 'two words');
+  assert.equal(o.c, 'say "hi"');
+  assert.equal(o.d, '');
+  assert.equal(o.e, '');
+  assert.equal(o.f, 'x\ny');
+  assert.equal(o.path, 'https://x/y?z=1');
+  assert.deepEqual(SL.parseLogfmt(''), {});
+  assert.deepEqual(SL.parseLogfmt(null), {});
+});
+
+test('parseFaroTimestamp', () => {
+  assert.equal(SL.parseFaroTimestamp('2026-12-14 00:00:00.016 +0000 UTC'), Date.UTC(2026, 11, 14, 0, 0, 0, 16));
+  assert.equal(SL.parseFaroTimestamp('2026-12-14 01:00:00 +0100 UTC'), Date.UTC(2026, 11, 14, 0, 0, 0));
+  assert.equal(SL.parseFaroTimestamp('2026-12-14T00:00:01.5Z'), Date.UTC(2026, 11, 14, 0, 0, 1, 500));
+  assert.equal(SL.parseFaroTimestamp('garbage'), null);
+  assert.equal(SL.parseFaroTimestamp(undefined), null);
+});
+
+const resp = lines => ({ data: { result: [{ stream: {}, values: lines.map(([ns, l]) => [String(ns), l]) }] } });
+
+test('toEntries: summaries per kind', () => {
+  const base = 'sdk_name=faro app_name=demo session_id=JKy1Vcajv5 page_url=https://x/ view_name=home';
+  const r = resp([
+    [1, ts('2026-12-14 00:00:01.000 +0000 UTC', `kind=log level=info message="hello world" ${base}`)],
+    [2, ts('2026-12-14 00:00:02.000 +0000 UTC', `kind=exception type=TypeError value="x is undefined" ${base}`)],
+    [3, ts('2026-12-14 00:00:03.000 +0000 UTC', `kind=event event_name=tap_save event_data_a=1 event_data_b=two ${base}`)],
+    [4, ts('2026-12-14 00:00:04.000 +0000 UTC', `kind=measurement type=web-vitals value_lcp=1200 ${base}`)],
+    [5, ts('2026-12-14 00:00:05.000 +0000 UTC', `kind=log level=error message=boom ${base}`)],
+    [6, ts('2026-12-14 00:00:06.000 +0000 UTC', `kind=event event_name=view_changed ${base}`)],
+    [7, ts('2026-12-14 00:00:07.000 +0000 UTC', `kind=weird foo=bar sdk_x=1 ${base}`)],
+  ]);
+  const e = SL.toEntries(r);
+  assert.equal(e.length, 7);
+  assert.deepEqual(
+    e.map(x => x.kind),
+    ['log', 'error', 'event', 'measurement', 'error', 'view', 'log'],
+  );
+  assert.equal(e[0].text, 'hello world');
+  assert.equal(e[1].text, 'TypeError: x is undefined');
+  assert.equal(e[2].text, 'tap_save a=1 b=two');
+  assert.match(e[3].text, /^web-vitals lcp=1200/);
+  assert.equal(e[4].text, 'boom');
+  assert.equal(e[6].text, 'foo=bar');
+  assert.equal(e[0].fields.view_name, 'home');
+  assert.equal(e[0].ts, Date.UTC(2026, 11, 14, 0, 0, 1));
+});
+
+test('toEntries: falls back to Loki time, sorts stably, tolerates junk', () => {
+  const r = resp([
+    [3_000_000_000, 'kind=log message=c'],
+    [1_000_000_000, 'kind=log message=a timestamp="nope"'],
+    [2_000_000_000, 'kind=log message=b1 timestamp="2026-12-14 00:00:00.000 +0000 UTC"'],
+    [2_500_000_000, 'kind=log message=b2 timestamp="2026-12-14 00:00:00.000 +0000 UTC"'],
+  ]);
+  const e = SL.toEntries(r);
+  assert.deepEqual(
+    e.map(x => x.text),
+    ['a', 'c', 'b1', 'b2'],
+  );
+  assert.equal(e[0].ts, 1000);
+  assert.deepEqual(SL.toEntries(null), []);
+  assert.deepEqual(SL.toEntries({ data: {} }), []);
+});
+
+test('currentIndex edge cases', () => {
+  assert.equal(SL.currentIndex([], 5), -1);
+  const e = [{ ts: 10 }, { ts: 20 }, { ts: 20 }, { ts: 30 }];
+  assert.equal(SL.currentIndex(e, 5), -1);
+  assert.equal(SL.currentIndex(e, 10), 0);
+  assert.equal(SL.currentIndex(e, 15), 0);
+  assert.equal(SL.currentIndex(e, 20), 2);
+  assert.equal(SL.currentIndex(e, 29), 2);
+  assert.equal(SL.currentIndex(e, 1000), 3);
+});
+
+test('buildLokiUrl and session id validation', () => {
+  assert.equal(SL.validSessionId('JKy1Vcajv5'), true);
+  for (const bad of ['', 'abc', 'a"b cdefg', 'x'.repeat(65), 'ab cdefgh', 'a}b|cdefg', null, 5]) assert.equal(SL.validSessionId(bad), false);
+  const url = SL.buildLokiUrl('JKy1Vcajv5', 1000, 2000);
+  assert.ok(url.startsWith('/api/datasources/proxy/uid/loki/loki/api/v1/query_range?'));
+  const q = new URL(url, 'https://x').searchParams;
+  assert.equal(q.get('query'), '{source="faro"} |= "session_id=JKy1Vcajv5" | logfmt | session_id="JKy1Vcajv5"');
+  assert.equal(q.get('start'), '1000000000');
+  assert.equal(q.get('end'), '2000000000');
+  assert.equal(q.get('limit'), '5000');
+  assert.equal(q.get('direction'), 'forward');
+  assert.equal(SL.buildLokiUrl('bad"id', 1, 2), null);
+  assert.equal(SL.buildLokiUrl('JKy1Vcajv5', NaN, 2), null);
+});
+
+test('formatOffset', () => {
+  assert.equal(SL.formatOffset(0), '0:00.0');
+  assert.equal(SL.formatOffset(65400), '1:05.4');
+  assert.equal(SL.formatOffset(-2500), '-0:02.5');
+});
+
+test('typeValue rules', () => {
+  assert.equal(SL.typeValue('true'), true);
+  assert.equal(SL.typeValue('false'), false);
+  assert.equal(SL.typeValue('42'), 42);
+  assert.equal(SL.typeValue('-1.5'), -1.5);
+  assert.equal(SL.typeValue('0'), 0);
+  for (const s of ['007', '1.0.0+42', '12345678901234567890', '1.0', '-0', '', 'True', '1e5', '0123456789012345']) assert.equal(SL.typeValue(s), s);
+});
+
+test('toDetail: nesting, ordering, typing, stacktrace, unknown keys', () => {
+  const f = SL.parseLogfmt(
+    'timestamp="2026-12-14 00:00:01.500 +0000 UTC" kind=exception sdk_version=1.2.0 app_name=demo app_version=1.0.0+42 browser_name=chrome session_id=JKy1Vcajv5 session_attr_beta=true ' +
+      'user_id=12345678901234567890 view_name=home page_url=https://x/ page_id=007 type=TypeError value="x is undefined" stacktrace="a\\n  b\\n\\nc" level=error ' +
+      'event_name=tap event_domain=browser event_data_count=3 context_foo=bar value_lcp=1200 odd_key=keep trace_id=abc',
+  );
+  const d = SL.toDetail(f);
+  const keys = Object.keys(d);
+  assert.deepEqual(keys.slice(0, 2), ['kind', 'time']);
+  assert.equal(d.time, '2026-12-14T00:00:01.500Z');
+  assert.ok(keys.indexOf('level') < keys.indexOf('event') && keys.indexOf('event') < keys.indexOf('app') && keys.indexOf('app') < keys.indexOf('odd_key'));
+  assert.deepEqual(keys.slice(-1), ['odd_key']);
+  assert.deepEqual(d.stacktrace, ['a', '  b', 'c']);
+  assert.deepEqual(d.event, { name: 'tap', domain: 'browser', data: { count: 3 } });
+  assert.deepEqual(d.values, { lcp: 1200 });
+  assert.deepEqual(d.context, { foo: 'bar' });
+  assert.deepEqual(d.view, { name: 'home' });
+  assert.deepEqual(d.page, { url: 'https://x/', id: '007' });
+  assert.deepEqual(d.app, { name: 'demo', version: '1.0.0+42' });
+  assert.deepEqual(d.session, { id: 'JKy1Vcajv5', attr: { beta: true } });
+  assert.equal(d.user.id, '12345678901234567890');
+  assert.deepEqual(d.sdk, { version: '1.2.0' });
+  assert.deepEqual(d.trace, { id: 'abc' });
+  assert.equal(d.odd_key, 'keep');
+  assert.equal(SL.toDetail({ kind: 'log', message: 'hi' }, 5000).time, '1970-01-01T00:00:05.000Z');
+  assert.equal(SL.toDetail({ stacktrace: 'one line' }).stacktrace, 'one line');
+});
+
+test('detailTokens renders pretty JSON', () => {
+  const v = { a: 1, b: [true, 'x"y'], c: {}, d: null };
+  const toks = SL.detailTokens(v);
+  assert.equal(toks.map(t => t.s).join(''), JSON.stringify(v, null, 2).replace('"c": {}', '"c": {}'));
+  assert.deepEqual(
+    toks.filter(t => t.t === 'key').map(t => t.s),
+    ['"a"', '"b"', '"c"', '"d"'],
+  );
+  assert.ok(toks.some(t => t.t === 'boolean') && toks.some(t => t.t === 'number') && toks.some(t => t.t === 'null'));
+});

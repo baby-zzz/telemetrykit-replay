@@ -14,6 +14,8 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/player.js': ['player.js', 'text/javascript; charset=utf-8'],
+  '/session-logs.js': ['session-logs.js', 'text/javascript; charset=utf-8'],
+  '/asset-config.js': ['asset-config.js', 'text/javascript; charset=utf-8'],
 };
 const PLAYER_ASSETS = {
   '/assets/rrweb-player.js': ['rrweb-player.umd.cjs', 'text/javascript; charset=utf-8'],
@@ -37,9 +39,11 @@ const ASSET_TYPES = {
 const ASSET_FITS = new Set(['contain', 'cover', 'fill', 'scale-down', 'none']);
 const isSafeAssetFile = name => typeof name === 'string' && ASSET_FILE_RE.test(name) && !name.includes('..') && !name.startsWith('.');
 
-function parseAssetEntry(entry) {
+// An entry may carry "light" and "dark" overrides (icon and style fields only), picked by the recording's theme in the player
+function parseAssetEntry(entry, { themed = true } = {}) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
   const out = {};
+  if (!themed && entry.file !== undefined) return null;
   if (entry.file !== undefined) {
     if (!isSafeAssetFile(entry.file)) return null;
     out.file = entry.file;
@@ -61,6 +65,14 @@ function parseAssetEntry(entry) {
     const val = entry[field].trim();
     if (!val || val.length > 64 || !re.test(val)) return null;
     out[field] = val;
+  }
+  if (themed) {
+    for (const theme of ['light', 'dark']) {
+      if (entry[theme] === undefined) continue;
+      const parsed = parseAssetEntry(entry[theme], { themed: false });
+      if (!parsed) return null;
+      out[theme] = parsed;
+    }
   }
   return Object.keys(out).length > 0 ? out : null;
 }
@@ -248,6 +260,23 @@ async function readBody(req, limit) {
 
 const str = (v, max = 64) => (typeof v === 'string' ? v.slice(0, max).replace(/[^\w.\- /:()]/g, '') : '');
 const shortId = sid => `${sid.slice(0, 4)}…`;
+// for refusal logs only: issuer host, client and the first 8 characters of the key id (no token, no user)
+function tokenHint(token) {
+  try {
+    const [h, p] = String(token).split('.');
+    const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'));
+    const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+    let host = '';
+    try {
+      host = new URL(String(claims.iss)).host;
+    } catch {
+      host = '?';
+    }
+    return ` (iss=${str(host, 64)} azp=${str(String(claims.azp ?? ''), 32)} kid=${str(String(header.kid ?? ''), 8)})`;
+  } catch {
+    return '';
+  }
+}
 
 export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), log = console } = {}) {
   verifier ??= new JwtVerifier({ issuers: cfg.issuers, allowedClients: cfg.allowedClients });
@@ -259,7 +288,7 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
     try {
       claims = await verifier.verify(auth.slice(7));
     } catch (err) {
-      log.info(`session refused: token ${err.message}`);
+      log.info(`session refused: token ${err.message}${tokenHint(auth.slice(7))}`);
       return json(res, 401, { error: 'unauthorized' }, cors);
     }
     let body;

@@ -234,6 +234,8 @@
   // icon), and safe style overrides when mapped; unmapped blocked nodes keep the hatched box.
   const BLOCKED_STYLE = 'background: repeating-linear-gradient(45deg, #d9d9e3, #d9d9e3 8px, #c4c4d4 8px, #c4c4d4 16px) !important; outline: 2px dashed #b04060;';
   const ASSET_FILE_RE = /^[A-Za-z0-9._-]+\.(svg|png|webp)$/;
+  // file name -> URL of the files saved on the Grafana plugin's configuration page (object URLs, revoked per session)
+  let assetFileUrls = {};
   const ASSET_FITS = new Set(['contain', 'cover', 'fill', 'scale-down', 'none']);
   const HEX_COLOR_RE = '#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})';
   const RGB_COLOR_RE = 'rgba?\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}(?:\\s*,\\s*(?:0|1|0?\\.\\d+|1\\.0+))?\\s*\\)';
@@ -304,6 +306,11 @@
       ['path', { d: 'M9 16.2a5 5 0 0 1 6 0' }],
       ['path', { d: 'M12 20h.01' }],
     ],
+    // loading indicator: a faint track and a rotating arc (SVG animateTransform, no CSS needed in the replay document)
+    spinner: [
+      ['circle', { cx: '12', cy: '12', r: '9', opacity: '0.25' }],
+      ['path', { d: 'M21 12a9 9 0 0 0-9-9' }, [['animateTransform', { attributeName: 'transform', type: 'rotate', from: '0 12 12', to: '360 12 12', dur: '0.9s', repeatCount: 'indefinite' }]]],
+    ],
     sparkles: [
       ['path', { d: 'M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z' }],
       ['path', { d: 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z' }],
@@ -335,13 +342,13 @@
         'stroke-linejoin': 'round',
         style,
       },
-      childNodes: shapes.map(([tag, attrs]) => ({
+      childNodes: shapes.map(([tag, attrs, children = []]) => ({
         type: 2,
         id: nextId(),
         tagName: tag,
         isSVG: true,
         attributes: { ...attrs },
-        childNodes: [],
+        childNodes: children.map(([cTag, cAttrs]) => ({ type: 2, id: nextId(), tagName: cTag, isSVG: true, attributes: { ...cAttrs }, childNodes: [] })),
       })),
     };
   };
@@ -369,13 +376,55 @@
   };
   const hasTextChild = node => (node.childNodes || []).some(c => c.type === 2 && classList(c.attributes).includes('tk-text'));
 
+  // Theme of the snapshot being marked: an explicit data-tk-theme="light|dark" (TelemetryKit can tag the root), else the
+  // brightness of the first wireframe node's background from the root down (the screen's page background); null = unknown
+  let snapshotTheme = null;
+  const parseColor = s => {
+    let m = /^#([0-9a-f]{3,8})$/i.exec(s);
+    if (m) {
+      let h = m[1];
+      if (h.length === 3 || h.length === 4) h = [...h].map(c => c + c).join('');
+      if (h.length !== 6 && h.length !== 8) return null;
+      return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1 };
+    }
+    m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(s);
+    return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+  };
+  const detectTheme = root => {
+    let explicit = null;
+    let bg = null;
+    const walk = (n, depth) => {
+      if (!n || explicit || depth > 8) return;
+      const a = n.type === 2 && n.attributes;
+      if (a) {
+        if (a['data-tk-theme'] === 'light' || a['data-tk-theme'] === 'dark') {
+          explicit = a['data-tk-theme'];
+          return;
+        }
+        // only the app's own wireframe nodes: the encoder's <body> carries a neutral canvas colour, not the app's
+        if (!bg && typeof a.style === 'string' && classList(a).includes('tk-node')) {
+          const m = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;!]+)/i.exec(a.style);
+          const c = m && parseColor(m[1].trim());
+          if (c && c.a > 0.5) bg = c;
+        }
+      }
+      for (const c of n.childNodes || []) walk(c, depth + 1);
+    };
+    walk(root, 0);
+    if (explicit) return explicit;
+    if (!bg) return null;
+    return (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) / 255 < 0.5 ? 'dark' : 'light';
+  };
+
   const resolveAsset = (a, assetMap) => {
     if (!assetMap || typeof assetMap !== 'object') return null;
     for (const attr of ['data-tk-asset', 'data-tk-id']) {
       const key = a[attr];
       if (!key || !Object.prototype.hasOwnProperty.call(assetMap, key)) continue;
-      const entry = assetMap[key];
-      if (!entry || typeof entry !== 'object') continue;
+      const base = assetMap[key];
+      if (!base || typeof base !== 'object') continue;
+      const themed = snapshotTheme && base[snapshotTheme] && typeof base[snapshotTheme] === 'object' ? base[snapshotTheme] : null;
+      const entry = themed ? { ...base, ...themed } : base;
       const resolved = {};
       if (typeof entry.file === 'string' && ASSET_FILE_RE.test(entry.file) && !entry.file.includes('..') && !entry.file.startsWith('.')) {
         resolved.file = entry.file;
@@ -393,6 +442,8 @@
     return null;
   };
 
+  // nodes whose id names a loading indicator (sign-in-shield-spinner, upload-progress, ...) render as a spinner, not a box
+  const SPINNER_ID_RE = /(?:^|[-_])(?:spinner|progress|loading)(?:$|[-_])/i;
   const markBlocked = (node, assetMap, nextId) => {
     if (!node) return;
     if (node.type === 2 && node.tagName === 'style' && Array.isArray(node.childNodes)) {
@@ -408,7 +459,10 @@
       const isBlocked = Boolean(a.rr_width) || classes.includes('tk-blocked');
       const asset = resolveAsset(a, assetMap);
       const directIcon = typeof a['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, a['data-tk-icon']) ? a['data-tk-icon'] : null;
-      const iconKey = directIcon || asset?.icon || null;
+      const autoSpinner = !asset && !directIcon && typeof a['data-tk-id'] === 'string' && SPINNER_ID_RE.test(a['data-tk-id']);
+      const iconKey = directIcon || asset?.icon || (autoSpinner ? 'spinner' : null);
+      if (autoSpinner) a.style = `${a.style || ''};background: transparent !important; border: none !important; color: #9aa0a6 !important;`;
+      if (iconKey === 'spinner') a.style = `${a.style || ''};box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important;`;
 
       if (asset) {
         let styleExtra = '';
@@ -420,7 +474,7 @@
       }
 
       if (asset?.file) {
-        let extra = `background: url('/replay/static-assets/${asset.file}') center / ${asset.fit} no-repeat !important; border: none !important; outline: none !important;`;
+        let extra = `background: url('${AssetConfig.fileUrl(asset.file, assetFileUrls)}') center / ${asset.fit} no-repeat !important; border: none !important; outline: none !important;`;
         if (classes.includes('tk-id')) a.class = classes.filter(c => c !== 'tk-id').join(' ');
         if (a.rr_width && (parseFloat(a.rr_width) === 0 || parseFloat(a.rr_height) === 0)) {
           delete a.rr_width;
@@ -452,7 +506,9 @@
           }
           const isTabWithText = classes.includes('tk-tab') && hasTextChild(node);
           const tabColor = isTabWithText && !asset?.color ? findFirstTextColor(node) : null;
-          const svgStyle = isTabWithText
+          const svgStyle = iconKey === 'spinner'
+            ? 'width: 70%; height: 70%; display: block; flex-shrink: 0; pointer-events: none;'
+            : isTabWithText
             ? `position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: 24px; height: 24px; display: block; pointer-events: none;${tabColor ? ` color: ${tabColor};` : ''}`
             : 'width: 22px; height: 22px; max-width: 72%; max-height: 72%; display: block; flex-shrink: 0; pointer-events: none;';
           const svg = makeIconSvgNode(iconKey, nextId, svgStyle);
@@ -479,6 +535,7 @@
     let seq = 1;
     for (const e of events) {
       if (e.type === 2 && e.data?.node) {
+        snapshotTheme = detectTheme(e.data.node);
         seq = Math.max(seq, maxNodeId(e.data.node) + 1);
         markBlocked(e.data.node, assetMap, () => seq++);
       } else if (e.type === 3 && e.data?.source === 0) {
@@ -598,15 +655,292 @@
     );
   }
 
+  // Session logs panel: Faro logs of the session (Loki through Grafana's data source proxy, with the viewer's own Grafana session),
+  // karaoke-highlighted by the replay's current time. Pure logic lives in session-logs.js.
+  function createLogsPanel({ container, sid, events, meta, getReplayer, getPlayer, signal, isStale, getLayout }) {
+    const SL = window.SessionLogs;
+    let dead = false;
+    let entries = [];
+    let rows = [];
+    let prev = -1;
+    let follow = true;
+    let ro = null;
+    let selected = -1;
+    let anchor = -1;
+    let shown = -2;
+    let shownEntry = null;
+    let collapsed = false;
+    let layout = '';
+    const toggleBtn = el('button', { type: 'button', class: 'on', title: 'Keep the current line in view' }, 'Follow');
+    const keysHint = el('span', { class: 'logs-keys', title: 'Left/right arrow: previous/next line. Space: play/pause.' }, '← → · Space');
+    const title = el('span', {}, 'Session logs');
+    const scroll = el('div', { class: 'logs-scroll', tabindex: '0' });
+    const detailTag = el('span', { class: 'log-tag k-log', hidden: true });
+    const detailTime = el('span', { class: 'log-time detail-time' });
+    const detailTitle = el('span', { class: 'detail-title' }, 'Details');
+    const copyBtn = el('button', { type: 'button', title: 'Copy the JSON of this line' }, 'Copy');
+    const collapseBtn = el('button', { type: 'button', class: 'collapse-btn' }, 'Close');
+    const detailBody = el('div', { class: 'detail-body' });
+    const details = el('div', { class: 'log-details' }, el('div', { class: 'logs-head detail-head' }, el('span', { class: 'detail-head-left' }, detailTitle, detailTag, detailTime), el('span', { class: 'detail-head-right' }, copyBtn, collapseBtn)), detailBody);
+    const panel = el('div', { class: 'logs-panel' }, el('div', { class: 'logs-head' }, title, keysHint, toggleBtn), scroll, details);
+    container.classList.add('with-logs');
+    const wrap = el('div', { class: 'logs-wrap' }, panel);
+    container.append(wrap);
+    const note = text => scroll.replaceChildren(el('div', { class: 'logs-note' }, text));
+    note('Loading logs…');
+
+    const startTime = () => getReplayer()?.getMetaData?.()?.startTime ?? events[0].timestamp;
+    const isPlaying = r => Boolean(r?.service?.state?.matches?.('playing') ?? r?.service?.state?.value === 'playing');
+    // layouts: 'stacked' (replay on top, list | details below), 'cols3' (replay | list | details), 'inpanel' (replay | list with the details at its bottom;
+    // below 900 px all in one column). Only classes and heights change here, the player node is never moved.
+    const syncHeight = () => {
+      const next = getLayout();
+      container.classList.toggle('layout-stacked', next === 'stacked');
+      container.classList.toggle('layout-columns', next !== 'stacked');
+      if (next !== layout) {
+        layout = next;
+        const asColumn = next !== 'inpanel';
+        if (asColumn) wrap.append(details);
+        else panel.append(details);
+        details.classList.toggle('as-column', asColumn);
+        collapseBtn.hidden = asColumn;
+        if (asColumn) setCollapsed(false);
+      }
+      const first = container.firstElementChild;
+      const wide = window.innerWidth >= 900;
+      if (layout === 'stacked') {
+        const top = wrap.getBoundingClientRect().top + window.scrollY;
+        wrap.style.height = `${Math.max(260, window.innerHeight - top - 12)}px`;
+        panel.style.height = '';
+        details.style.height = '';
+        return;
+      }
+      wrap.style.height = '';
+      const h = first && first !== wrap && wide ? `${Math.max(300, first.offsetHeight)}px` : '';
+      panel.style.height = h;
+      details.style.height = layout === 'cols3' ? h : '';
+    };
+    function setCollapsed(on) {
+      collapsed = on;
+      details.classList.toggle('collapsed', on);
+      collapseBtn.textContent = on ? 'Open' : 'Close';
+    }
+    function renderDetail() {
+      const i = selected >= 0 ? selected : prev;
+      if (i === shown) return;
+      shown = i;
+      const entry = i >= 0 ? entries[i] : null;
+      shownEntry = entry;
+      detailBody.replaceChildren();
+      detailTag.hidden = !entry;
+      copyBtn.disabled = !entry;
+      if (!entry) {
+        detailTime.textContent = '';
+        detailBody.append(el('div', { class: 'logs-note' }, 'Play the replay or click a line to see its details'));
+        return;
+      }
+      detailTag.className = `log-tag k-${entry.kind}`;
+      detailTag.textContent = entry.kind;
+      detailTime.textContent = SL.formatOffset(entry.ts - startTime());
+      const pre = el('pre', { class: 'json' });
+      for (const t of SL.detailTokens(SL.toDetail(entry.fields, entry.ts))) {
+        const span = el('span', { class: `j-${t.t}` });
+        span.textContent = t.s;
+        pre.append(span);
+      }
+      detailBody.append(pre);
+      detailBody.scrollTop = 0;
+    }
+    function selectRow(i) {
+      if (selected >= 0 && rows[selected]) rows[selected].classList.remove('selected');
+      selected = i;
+      if (i >= 0 && rows[i]) rows[i].classList.add('selected');
+    }
+    copyBtn.addEventListener('click', () => {
+      if (!shownEntry) return;
+      try {
+        navigator.clipboard?.writeText(JSON.stringify(SL.toDetail(shownEntry.fields, shownEntry.ts), null, 2))?.catch?.(() => {});
+      } catch {
+        // clipboard unavailable
+      }
+    });
+    collapseBtn.addEventListener('click', () => setCollapsed(!collapsed));
+
+    function setFollow(on) {
+      follow = on;
+      toggleBtn.classList.toggle('on', on);
+    }
+    function centre(i) {
+      const row = rows[i];
+      if (!row) return;
+      scroll.scrollTop = Math.max(0, row.offsetTop - (scroll.clientHeight - row.offsetHeight) / 2);
+    }
+    function update(force = false) {
+      if (dead || !rows.length) return;
+      const r = getReplayer();
+      if (!r?.getMetaData) return;
+      const wall = r.getMetaData().startTime + (r.getCurrentTime?.() ?? 0);
+      const j = SL.currentIndex(entries, wall);
+      if (j === prev && !force) return;
+      // a selected line holds the details until the highlight moves to another line than the one the click seeked to
+      if (selected >= 0 && !force && j !== anchor) selectRow(-1);
+      if (j > prev) {
+        if (prev >= 0) rows[prev].className = 'log-row played';
+        for (let k = prev + 1; k < j; k++) rows[k].className = 'log-row played';
+      } else if (j < prev) {
+        for (let k = j + 1; k <= prev; k++) rows[k].className = 'log-row';
+      }
+      if (j >= 0) rows[j].className = 'log-row current';
+      if (selected >= 0 && rows[selected]) rows[selected].classList.add('selected');
+      prev = j;
+      renderDetail();
+      if (follow && j >= 0) centre(j);
+    }
+    function seekTo(entry) {
+      const r = getReplayer();
+      const p = getPlayer();
+      if (!r?.getMetaData || !p) return;
+      const total = r.getMetaData().totalTime ?? Infinity;
+      const offset = Math.min(Math.max(0, entry.ts - startTime()), total);
+      const playing = isPlaying(r);
+      if (typeof p.goto === 'function') p.goto(offset, playing);
+      else if (playing) r.play(offset);
+      else r.pause(offset);
+      selectRow(-1);
+      update();
+    }
+    // seek to entry i, select it and show its details (row click and the arrow keys)
+    function pick(i) {
+      const entry = entries[i];
+      if (!entry) return;
+      seekTo(entry);
+      selectRow(i);
+      anchor = prev;
+      shown = -2;
+      renderDetail();
+      if (follow) centre(i);
+    }
+    // arrow keys: dir > 0 = next line; dir < 0 = start of the current line when it began over 1 s ago, else the previous line
+    function step(dir) {
+      const r = getReplayer();
+      if (!entries.length || !r?.getMetaData) return false;
+      const now = r.getMetaData().startTime + (r.getCurrentTime?.() ?? 0);
+      const i = selected >= 0 ? selected : SL.currentIndex(entries, now);
+      let t;
+      if (dir > 0) {
+        t = i + 1;
+        while (i >= 0 && t < entries.length && entries[t].ts <= entries[i].ts) t++;
+      } else {
+        t = i >= 0 && selected < 0 && now - entries[i].ts > 1000 ? i : i - 1;
+      }
+      if (t >= 0 && t < entries.length) pick(t);
+      return true;
+    }
+    function render() {
+      const t0 = startTime();
+      title.textContent = `Session logs (${entries.length})`;
+      const frag = document.createDocumentFragment();
+      rows = entries.map(entry => {
+        const row = el('div', { class: 'log-row', title: entry.line });
+        const time = el('span', { class: 'log-time' });
+        time.textContent = SL.formatOffset(entry.ts - t0);
+        const tag = el('span', { class: `log-tag k-${entry.kind}` });
+        tag.textContent = entry.kind;
+        const text = el('span', { class: 'log-text' });
+        text.textContent = entry.text;
+        row.append(time, tag, text);
+        row.addEventListener('click', () => pick(entries.indexOf(entry)));
+        frag.append(row);
+        return row;
+      });
+      scroll.replaceChildren(frag);
+      if (entries.length >= SL.MAX_LINES) scroll.append(el('div', { class: 'logs-note' }, `Showing the first ${SL.MAX_LINES} lines only.`));
+      prev = -1;
+      shown = -2;
+      update(true);
+    }
+
+    const stopFollow = e => {
+      if (e.type === 'mousedown' && e.target !== scroll) return;
+      setFollow(false);
+    };
+    for (const ev of ['wheel', 'touchmove', 'keydown', 'mousedown']) scroll.addEventListener(ev, stopFollow, { passive: true });
+    toggleBtn.addEventListener('click', () => {
+      setFollow(!follow);
+      if (follow) centre(prev);
+    });
+    const onResize = () => syncHeight();
+    window.addEventListener('resize', onResize);
+    if (typeof ResizeObserver === 'function' && container.firstElementChild) {
+      ro = new ResizeObserver(syncHeight);
+      ro.observe(container.firstElementChild);
+    }
+    syncHeight();
+    renderDetail();
+
+    const lastTs = events[events.length - 1].timestamp;
+    const startMs = Math.min(events[0].timestamp, Date.parse(meta.firstEventAt) || Infinity) - SL.PAD_MS;
+    const endMs = Math.max(lastTs, Date.parse(meta.lastEventAt) || 0) + SL.PAD_MS;
+    const url = SL.buildLokiUrl(sid, startMs, endMs);
+    if (!url) {
+      note('Could not load logs');
+      details.hidden = true;
+    }
+    else {
+      fetch(url, { credentials: 'same-origin', signal })
+        .then(res => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then(json => {
+          if (dead || isStale()) return;
+          entries = SL.toEntries(json);
+          if (!entries.length) {
+            title.textContent = 'Session logs (0)';
+            note('No Faro logs for this session');
+            details.hidden = true;
+          } else render();
+        })
+        .catch(err => {
+          if (dead || err.name === 'AbortError' || isStale()) return;
+          note('Could not load logs');
+          details.hidden = true;
+        });
+    }
+
+    return {
+      update,
+      step,
+      relayout: syncHeight,
+      cleanup() {
+        dead = true;
+        window.removeEventListener('resize', onResize);
+        ro?.disconnect();
+        panel.remove();
+        details.remove();
+        wrap.remove();
+        container.classList.remove('layout-stacked', 'layout-columns');
+        container.classList.remove('with-logs');
+      },
+    };
+  }
+
   async function play(state, seq, signal) {
     filtersForm.hidden = true;
     const backHref = buildQuery(state, { includeSession: false });
     status('Loading…');
-    const [data, assetMap] = await Promise.all([
+    // brand assets: the replay server's manifest, with the entries and files saved on the Grafana plugin's
+    // configuration page over it (plugin settings, readable with the viewer's Grafana session; none outside Grafana)
+    const [data, serverAssets, pluginSettings] = await Promise.all([
       getJson(`api/sessions/${encodeURIComponent(state.session)}`, signal),
       getJson('api/assets', signal).catch(() => ({})),
+      getJson(AssetConfig.SETTINGS_URL, signal).catch(() => null),
     ]);
     if (seq !== routeSeq) return;
+    const pluginData = pluginSettings && pluginSettings.jsonData;
+    const assetMap = AssetConfig.mergeAssets(serverAssets, pluginData);
+    for (const url of Object.values(assetFileUrls)) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+    assetFileUrls = AssetConfig.objectUrls(AssetConfig.pluginFiles(pluginData));
     if (!data) {
       status('');
       $('meta').append(
@@ -650,11 +984,18 @@
     const Player = window.rrwebPlayer.default || window.rrwebPlayer;
     const isMobile = meta.platform === 'ios' || meta.platform === 'android';
     const meta0 = events.find(e => e.type === 4)?.data || { width: 412, height: 915 };
+    let landscape = (meta0.width || 412) > (meta0.height || 915);
+    const stackedLayout = () => !isMobile && landscape && window.innerWidth >= 900;
+    const threeColumns = () => !stackedLayout() && window.innerWidth >= 1200;
+    const logsLayout = () => (stackedLayout() ? 'stacked' : threeColumns() ? 'cols3' : 'inpanel');
     const computeScale = (rawW, rawH) => {
       const playerTop = Math.max(0, $('player').getBoundingClientRect().top);
       const overheadH = isMobile ? 140 : 100;
-      const availH = Math.max(240, window.innerHeight - playerTop - overheadH);
-      const availW = Math.max(240, window.innerWidth - (isMobile ? 80 : 40));
+      let availH = Math.max(240, window.innerHeight - playerTop - overheadH);
+      // stacked: the replay (frame + controller) leaves room for the logs row (min 260 px + gaps) without scrolling the page
+      if (stackedLayout()) availH = Math.max(240, Math.min(availH, 0.6 * window.innerHeight, window.innerHeight - playerTop - overheadH - 284));
+      const logsReserve = window.innerWidth < 900 || stackedLayout() ? 0 : threeColumns() ? 392 + 332 : 392;
+      const availW = Math.max(240, window.innerWidth - (isMobile ? 80 : 40) - logsReserve);
       return Math.min(1, availH / rawH, availW / rawW);
     };
     const rimPx = s => Math.max(1, 0.004 * s);
@@ -707,6 +1048,17 @@
       props: { events, width: initW, height: initH, autoPlay: false, skipInactive: true, inactivePeriodThreshold: 3000, showController: true, mouseTail: false },
     });
 
+    const logs = createLogsPanel({
+      container: $('player'),
+      sid: meta.sessionId,
+      events,
+      meta,
+      getReplayer: () => window.replayPlayer?.getReplayer?.(),
+      getPlayer: () => window.replayPlayer,
+      signal,
+      isStale: () => seq !== routeSeq,
+      getLayout: logsLayout,
+    });
     const playerRoot = playerTarget.querySelector('.rr-player');
     const frameEl = playerRoot?.querySelector('.rr-player__frame');
     const controllerEl = playerRoot?.querySelector('.rr-controller');
@@ -727,6 +1079,8 @@
       if (!force && rawW === currentRawW && rawH === currentRawH) return;
       currentRawW = rawW;
       currentRawH = rawH;
+      landscape = rawW > rawH;
+      logs.relayout();
       currentScale = computeScale(rawW, rawH);
       const scaledW = Math.round(rawW * currentScale);
       const scaledH = Math.round(rawH * currentScale);
@@ -835,11 +1189,51 @@
       });
     }
 
-    const onControllerChange = () => setTimeout(() => scheduleInactiveSkip(), 50);
+    // karaoke sync: the logs panel follows the replay clock
+    const syncLogs = () => logs.update();
+    window.replayPlayer.addEventListener?.('ui-update-current-time', syncLogs);
+    if (replayer?.on) for (const ev of ['start', 'pause', 'resume', 'skip-start', 'skip-end']) replayer.on(ev, syncLogs);
+    // hot keys while the player page has focus: Space play/pause, left/right arrow previous/next log line
+    const isTyping = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const isSpace = e => e.key === ' ' || e.code === 'Space';
+    const onKeyDown = e => {
+      if (seq !== routeSeq || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      if (isSpace(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) {
+          window.replayPlayer?.toggle?.();
+          setTimeout(syncLogs, 50);
+        }
+      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.shiftKey) {
+        if (logs.step(e.key === 'ArrowRight' ? 1 : -1)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }
+    };
+    // a focused controller button would also "click" on the Space keyup
+    const onKeyUp = e => {
+      if (isSpace(e) && !isTyping(e.target)) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    try {
+      window.focus();
+    } catch {
+      // focus is best effort
+    }
+    const onControllerChange = () => {
+      setTimeout(() => scheduleInactiveSkip(), 50);
+      setTimeout(syncLogs, 50);
+    };
     controllerEl?.addEventListener('change', onControllerChange);
     const onResize = () => applyViewport(currentRawW, currentRawH, { force: true });
     window.addEventListener('resize', onResize);
     playerCleanup = () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      logs.cleanup();
       if (skipTimer) {
         clearTimeout(skipTimer);
         skipTimer = null;

@@ -28,6 +28,19 @@ async function withServer({ assetsDir }, fn) {
 }
 
 describe('static assets API and serving', () => {
+  it('serves the player page scripts, asset-config.js included', async () => {
+    await withServer({ assetsDir: '' }, async ({ base }) => {
+      for (const file of ['player.js', 'session-logs.js', 'asset-config.js']) {
+        const res = await fetch(`${base}/${file}`);
+        assert.equal(res.status, 200, file);
+        assert.match(res.headers.get('content-type'), /^text\/javascript/);
+        await res.arrayBuffer();
+      }
+      const html = await (await fetch(`${base}/`)).text();
+      assert.ok(html.indexOf('src="asset-config.js"') < html.indexOf('src="player.js"') && html.includes('src="asset-config.js"'), 'asset-config.js loads before player.js');
+    });
+  });
+
   it('defaults REPLAY_ASSETS_DIR to static-assets and honors overrides', () => {
     assert.ok(config({}).assetsDir.endsWith('/static-assets/'));
     assert.equal(config({ REPLAY_ASSETS_DIR: '/tmp/custom-assets' }).assetsDir, '/tmp/custom-assets');
@@ -104,6 +117,10 @@ describe('static assets API and serving', () => {
             border: '1.5px solid #cbd5e1',
             borderRadius: '12px 12px 0 0',
           },
+          'valid-themed': { icon: 'add', background: '#fffbb9', light: { background: '#2e063d', color: '#ffffff' }, dark: { icon: 'close' } },
+          'bad-themed-file': { icon: 'add', light: { file: 'logo.svg' } },
+          'bad-themed-style': { icon: 'add', dark: { background: 'url(https://evil.example/a.png)' } },
+          'bad-themed-nested': { icon: 'add', light: { dark: { color: '#fff' } } },
           'bad-icon-chars': { icon: 'back;evil' },
           'bad-icon-len': { icon: 'a'.repeat(33) },
           'bad-bg-semicolon': { icon: 'back', background: '#fff; color: red' },
@@ -131,6 +148,7 @@ describe('static assets API and serving', () => {
           border: '1.5px solid #cbd5e1',
           borderRadius: '12px 12px 0 0',
         },
+        'valid-themed': { icon: 'add', background: '#fffbb9', light: { background: '#2e063d', color: '#ffffff' }, dark: { icon: 'close' } },
       });
     });
   });

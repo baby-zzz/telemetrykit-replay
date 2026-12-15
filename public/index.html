@@ -208,8 +208,251 @@
       .back-link {
         font-weight: 600;
       }
+      :root {
+        --log-current: #ffd25e;
+      }
       #player {
         display: inline-block;
+      }
+      #player.with-logs {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      #player.with-logs > :first-child {
+        flex: 0 0 auto;
+      }
+      .logs-wrap {
+        display: contents;
+      }
+      #player.layout-stacked {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      #player.layout-stacked > .rr-player {
+        align-self: center;
+      }
+      #player.layout-stacked .logs-wrap {
+        display: flex;
+        gap: 12px;
+        align-items: stretch;
+        min-height: 260px;
+      }
+      #player.layout-stacked .logs-panel {
+        flex: 0 0 calc(45% - 6px);
+        width: auto;
+        height: auto;
+        min-width: 0;
+      }
+      #player.layout-stacked .log-details.as-column {
+        flex: 1 1 0;
+        max-width: none;
+        min-width: 0;
+        min-height: 0;
+        height: auto;
+      }
+      .logs-panel {
+        flex: 0 0 380px;
+        width: 380px;
+        height: 480px;
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        min-height: 0;
+      }
+      @media (max-width: 899px) {
+        .log-details,
+        .log-details.as-column {
+          flex: 0 0 auto !important;
+          height: 220px !important;
+          max-width: none !important;
+          min-width: 0 !important;
+        }
+        .log-details.collapsed {
+          height: auto !important;
+          min-height: 0 !important;
+        }
+        #player.with-logs {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .logs-panel {
+          flex: 0 0 auto;
+          width: 100%;
+          height: 480px !important;
+        }
+      }
+      .logs-keys {
+        margin-left: auto;
+        color: var(--muted);
+        font-weight: 400;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .logs-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--border);
+        font-weight: 600;
+      }
+      .logs-head button {
+        height: 24px;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      .logs-head button.on {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .logs-note {
+        padding: 12px;
+        color: var(--muted);
+      }
+      .logs-scroll {
+        position: relative;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+      .log-row {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        padding: 2px 10px;
+        cursor: pointer;
+        color: var(--muted);
+        opacity: 0.6;
+        font-size: 12px;
+      }
+      .log-row:hover {
+        background: var(--panel-hover);
+      }
+      .log-row.played {
+        color: var(--text);
+        opacity: 1;
+        font-weight: 400;
+      }
+      .log-row.current {
+        color: var(--log-current);
+        opacity: 1;
+        font-weight: 600;
+      }
+      .log-row.selected {
+        box-shadow: inset 2px 0 0 var(--accent);
+      }
+      .log-details {
+        flex: 0 0 40%;
+        min-height: 120px;
+        display: flex;
+        flex-direction: column;
+        border-top: 1px solid var(--border);
+        min-width: 0;
+      }
+      .log-details.collapsed {
+        flex: 0 0 auto;
+        min-height: 0;
+      }
+      .log-details.collapsed .detail-body {
+        display: none;
+      }
+      .log-details.as-column {
+        flex: 1 1 320px;
+        min-width: 320px;
+        max-width: 560px;
+        min-height: 300px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+      }
+      .log-details[hidden],
+      .log-details [hidden] {
+        display: none;
+      }
+      .detail-head-left,
+      .detail-head-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .detail-head-right button {
+        height: 24px;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      .detail-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+      pre.json {
+        margin: 0;
+        padding: 8px 10px;
+        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .j-key {
+        color: #8fb4e8;
+      }
+      .j-string {
+        color: #a3c58a;
+      }
+      .j-number {
+        color: #d9a66c;
+      }
+      .j-boolean,
+      .j-null {
+        color: #c29be0;
+      }
+      .j-punct {
+        color: var(--muted);
+      }
+      .log-time {
+        flex: 0 0 auto;
+        min-width: 52px;
+        text-align: right;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      .log-tag {
+        flex: 0 0 auto;
+        font-size: 10px;
+        line-height: 14px;
+        padding: 0 6px;
+        border-radius: 7px;
+        font-weight: 500;
+        color: #0d0f12;
+        opacity: 0.9;
+      }
+      .log-tag.k-log {
+        background: #8e949c;
+      }
+      .log-tag.k-error {
+        background: #f2495c;
+      }
+      .log-tag.k-event {
+        background: #5794f2;
+      }
+      .log-tag.k-measurement {
+        background: #b877d9;
+      }
+      .log-tag.k-view {
+        background: #73bf69;
+      }
+      .log-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .rr-player {
         background: #fff;
@@ -440,6 +683,8 @@
     <div id="player"></div>
     <div id="list"></div>
     <script src="assets/rrweb-player.js"></script>
+    <script src="session-logs.js"></script>
+    <script src="asset-config.js"></script>
     <script src="player.js"></script>
   </body>
 </html>

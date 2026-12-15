@@ -13,7 +13,7 @@ Instructions for coding agents (and humans) working on TelemetryKit Replay.
 - Privacy first: keep the server-side chunk tripwires (`checkChunk` in `lib.js`) failing closed against JWTs, base64 raster images, video/audio data URIs, and plugin/custom events. Never weaken CSP or path-traversal checks.
 
 ## Checks
-- `node --check server.js && node --check lib.js && node --check public/player.js && node --check grafana-plugin/module.js`
+- `node --check server.js && node --check lib.js && node --check public/player.js && node --check public/session-logs.js && node --check public/asset-config.js && node --check grafana-plugin/module.js`
 - `npm test` must pass with 0 failures.
 - CI: GitHub Actions (`.github/workflows/ci.yml`).
 
