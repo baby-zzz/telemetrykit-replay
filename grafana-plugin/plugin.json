@@ -19,7 +19,7 @@
   },
   "routes": [
     {
-      "path": "player",
+      "path": "player/*",
       "url": "{{ .JsonData.replayUrl }}",
       "reqRole": "Viewer",
       "headers": [
@@ -28,7 +28,7 @@
       ]
     },
     {
-      "path": "manage",
+      "path": "manage/*",
       "url": "{{ .JsonData.replayUrl }}/manage",
       "reqRole": "Admin",
       "headers": [

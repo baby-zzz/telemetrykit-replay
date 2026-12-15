@@ -243,7 +243,8 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
         });
       }
 
-      Promise.all([scriptText(base), loadRrwebPlayer(base), loadSessionLogs(base), scriptText(base + 'player.js')])
+      // index.html, not the bare base: Grafana's route pattern player/* needs something after the slash
+      Promise.all([scriptText(base + 'index.html'), loadRrwebPlayer(base), loadSessionLogs(base), scriptText(base + 'player.js')])
         .then(function (results) {
           if (destroyed) return;
           var doc = new DOMParser().parseFromString(results[0], 'text/html');

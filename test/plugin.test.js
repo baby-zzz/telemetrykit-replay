@@ -38,9 +38,9 @@ test('registers the replay page and the Configuration and Assets pages', () => {
 });
 
 test('proxy routes: Viewer player and Admin manage, both with the shared secret and their role', () => {
-  const routes = Object.fromEntries(plugin.routes.map(r => [r.path, r]));
-  assert.deepEqual(Object.keys(routes), ['player', 'manage']);
-  assert.ok(!'manage'.startsWith('player') && !'player'.startsWith('manage'), 'no route path is a prefix of the other');
+  // Grafana matches route paths as patterns: "player/*" covers the player's page, scripts and API under it
+  const routes = Object.fromEntries(plugin.routes.map(r => [r.path.replace('/*', ''), r]));
+  assert.deepEqual(plugin.routes.map(r => r.path), ['player/*', 'manage/*']);
   assert.equal(routes.player.url, '{{ .JsonData.replayUrl }}');
   assert.equal(routes.player.reqRole, 'Viewer');
   assert.equal(routes.manage.url, '{{ .JsonData.replayUrl }}/manage');
