@@ -141,10 +141,24 @@
     };
   }
 
+  // Inside the Grafana app plugin (same-origin iframe) the parent page owns the address bar: the player keeps its own
+  // history flat (replaceState) and posts the query to the plugin, which puts it into Grafana's URL (refresh, links, Back).
+  const embedded = (() => {
+    try {
+      return window.parent !== window && window.parent.location.origin === location.origin;
+    } catch {
+      return false;
+    }
+  })();
   function navigate(href) {
     const nextUrl = new URL(href, location.href);
     if (nextUrl.pathname === location.pathname && nextUrl.search === location.search) return;
-    history.pushState(null, '', nextUrl.pathname + nextUrl.search);
+    if (embedded) {
+      history.replaceState(null, '', nextUrl.pathname + nextUrl.search);
+      window.parent.postMessage({ type: 'telemetrykit-replay:navigate', search: nextUrl.search }, location.origin);
+    } else {
+      history.pushState(null, '', nextUrl.pathname + nextUrl.search);
+    }
     route();
   }
 
