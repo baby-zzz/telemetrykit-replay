@@ -78,7 +78,8 @@ jobs:
           git archive --format=tar --prefix="telemetrykit-replay-${tag}/" HEAD -- \
             package.json package-lock.json server.js lib.js public LICENSE README.md CHANGELOG.md \
             | gzip -n -9 > "dist/telemetrykit-replay-${tag}.tar.gz"
-          cp grafana-plugin/plugin.json grafana-plugin/module.js stage/telemetrykit-replay-app/
+          # README.md and CHANGELOG.md feed the plugin's Overview and Version history tabs in Grafana
+          cp grafana-plugin/plugin.json grafana-plugin/module.js README.md CHANGELOG.md LICENSE stage/telemetrykit-replay-app/
           cp grafana-plugin/img/logo.svg stage/telemetrykit-replay-app/img/
           (cd stage && zip -qr "../dist/telemetrykit-replay-grafana-plugin-${tag}.zip" telemetrykit-replay-app)
           (cd dist && sha256sum "telemetrykit-replay-${tag}.tar.gz" "telemetrykit-replay-grafana-plugin-${tag}.zip" > SHA256SUMS)
