@@ -1,146 +1,129 @@
 define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (data, runtime, ui, React) {
   'use strict';
 
+  // TelemetryKit Replay app plugin. Grafana reaches the replay server through the plugin's proxy routes (plugin.json):
+  //   player  Viewer  the player page, its scripts, the session API and asset files
+  //   manage  Admin   brand assets managed from the Assets page
+  // Both add the shared secret (secureJsonData.replaySecret, as X-Replay-Grafana-Secret) and the route's role, so the
+  // replay server (REPLAY_GRAFANA_SECRET) answers only Grafana. The player is mounted in a shadow root of the app page
+  // (Grafana answers its proxy with X-Frame-Options: deny, so no iframe), and its query lives in Grafana's URL.
+
   var AppPlugin = data.AppPlugin || (data.default && data.default.AppPlugin);
-  var locationService = runtime.locationService || (runtime.default && runtime.default.locationService);
+  var RT = runtime.locationService ? runtime : runtime.default || runtime;
+  var locationService = RT.locationService;
   var R = React.createElement ? React : React.default;
   var UI = ui && ui.Button ? ui : (ui && ui.default) || {};
-  var MESSAGE_TYPE = 'telemetrykit-replay:navigate';
-
-  // Only a query string ("" or "?..."), never a path: the player can change filters and the session, nothing else.
-  function cleanSearch(search) {
-    if (typeof search !== 'string' || search.length > 2048) return null;
-    if (search === '' || search === '?') return '';
-    return search.charAt(0) === '?' ? search : null;
-  }
-
-  function buildReplaySrc(props) {
-    if (typeof window !== 'undefined' && window.location && window.location.search) {
-      return '/replay/' + window.location.search;
-    }
-    var query = props && props.query;
-    if (query && typeof query === 'object') {
-      var params = new URLSearchParams();
-      Object.keys(query).forEach(function (key) {
-        var val = query[key];
-        if (val === undefined || val === null || val === '') return;
-        if (Array.isArray(val)) {
-          val.forEach(function (item) {
-            if (item !== undefined && item !== null && item !== '') params.append(key, String(item));
-          });
-        } else {
-          params.set(key, String(val));
-        }
-      });
-      var qs = params.toString();
-      if (qs) return '/replay/?' + qs;
-    }
-    return '/replay/';
-  }
-
-  // The player runs in a same-origin iframe. Its navigation (session list <-> session, filters, pages) is mirrored into
-  // Grafana's URL, so a refresh, a copied link or Back/Forward return to the same view. A Grafana URL change that did not
-  // come from the player (Back/Forward, a pasted link) points the iframe at it.
-  function ReplayPage(props) {
-    var srcState = R.useState(function () {
-      return buildReplaySrc(props);
-    });
-    var src = srcState[0];
-    var setSrc = srcState[1];
-    var frameRef = R.useRef(null);
-    var lastSearch = R.useRef(window.location.search || '');
-
-    R.useEffect(function () {
-      function onMessage(e) {
-        var frame = frameRef.current;
-        if (e.origin !== window.location.origin || !frame || e.source !== frame.contentWindow) return;
-        var msg = e.data;
-        if (!msg || msg.type !== MESSAGE_TYPE) return;
-        var search = cleanSearch(msg.search);
-        if (search === null || search === (window.location.search || '')) return;
-        lastSearch.current = search;
-        if (locationService) {
-          locationService.push({ pathname: locationService.getLocation().pathname, search: search });
-        } else {
-          window.history.pushState(null, '', window.location.pathname + search);
-        }
-      }
-      window.addEventListener('message', onMessage);
-
-      function onLocation(search) {
-        search = search || '';
-        if (search === lastSearch.current) return;
-        lastSearch.current = search;
-        // location.replace adds no history entry (changing src would, and that drops the Forward entries)
-        var win = frameRef.current && frameRef.current.contentWindow;
-        if (win) win.location.replace('/replay/' + search);
-        else setSrc('/replay/' + search);
-      }
-      var unlisten = null;
-      var history = locationService && locationService.getHistory && locationService.getHistory();
-      if (history && history.listen) {
-        unlisten = history.listen(function (loc) {
-          onLocation((loc && loc.location ? loc.location : loc).search);
-        });
-      } else {
-        var onPop = function () {
-          onLocation(window.location.search);
-        };
-        window.addEventListener('popstate', onPop);
-        unlisten = function () {
-          window.removeEventListener('popstate', onPop);
-        };
-      }
-      return function () {
-        window.removeEventListener('message', onMessage);
-        if (unlisten) unlisten();
-      };
-    }, []);
-
-    return R.createElement('iframe', {
-      ref: frameRef,
-      src: src,
-      title: 'TelemetryKit Replay',
-      style: {
-        width: '100%',
-        height: '100%',
-        minHeight: 'calc(100vh - 56px)',
-        flex: '1 1 auto',
-        border: '0',
-        display: 'block',
-      },
-    });
-  }
-
-  // ---- Configuration page "Assets": brand assets of the player, saved in the plugin's settings (jsonData) ----
-  // jsonData = { assets: { <key>: entry }, files: { <name>.svg|png|webp: data URI } }. The player (public/asset-config.js)
-  // merges them over the replay server's manifest: a key or file name saved here replaces the server's. The player
-  // validates every value again; the checks here only explain mistakes before saving.
+  var h = function () {
+    return R.createElement.apply(R, arguments);
+  };
 
   var PLUGIN_ID = 'telemetrykit-replay-app';
-  var SETTINGS_URL = '/api/plugins/' + PLUGIN_ID + '/settings';
-  var FILE_TYPES = { svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp' };
-  var FILE_RE = /^[A-Za-z0-9._-]+\.(svg|png|webp)$/;
-  var KEY_RE = /^[A-Za-z0-9._-]{1,64}$/;
-  var MAX_FILE_BYTES = 256 * 1024;
-  var MAX_TOTAL_BYTES = 2 * 1024 * 1024;
-  var MAX_FILES = 50;
-  var MAX_ENTRIES = 200;
-  var ENTRY_FIELDS = ['file', 'fit', 'icon', 'background', 'color', 'border', 'borderRadius', 'light', 'dark'];
-  var THEME_FIELDS = ['icon', 'background', 'color', 'border', 'borderRadius'];
-  var FITS = ['contain', 'cover', 'fill', 'scale-down', 'none'];
+  var DEFAULT_LOG_SELECTOR = '{source="faro"}';
 
+  function grafanaBase() {
+    var sub = RT.config && typeof RT.config.appSubUrl === 'string' ? RT.config.appSubUrl : '';
+    return sub.replace(/\/+$/, '');
+  }
+  function playerBase() {
+    return grafanaBase() + '/api/plugin-proxy/' + PLUGIN_ID + '/player/';
+  }
+  function manageBase() {
+    return grafanaBase() + '/api/plugin-proxy/' + PLUGIN_ID + '/manage/';
+  }
+  function settingsUrl() {
+    return grafanaBase() + '/api/plugins/' + PLUGIN_ID + '/settings';
+  }
+  function configPageUrl(page) {
+    return grafanaBase() + '/plugins/' + PLUGIN_ID + '?page=' + page;
+  }
   function isObject(v) {
     return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
   }
-  function validKey(key) {
-    return typeof key === 'string' && KEY_RE.test(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
-  }
-  function validFileName(name) {
-    return typeof name === 'string' && FILE_RE.test(name) && name.indexOf('..') === -1 && name.charAt(0) !== '.';
+
+  // ---- pure helpers (exported for the tests) ----
+
+  // The player page's CSS, for a shadow root: :root -> :host, body -> the wrapper the markup goes in
+  function scopeCss(css) {
+    return String(css)
+      .replace(/:root\b/g, ':host')
+      .replace(/(^|[\s,}])body(?=\s*[{,])/g, '$1.tk-replay-body');
   }
 
-  // A file name the player accepts, from an uploaded file's name (null for another type)
+  // The replay server URL as saved: http(s), no credentials, query or fragment, no trailing slash; null when unusable
+  function cleanReplayUrl(value) {
+    var s = String(value || '').trim();
+    if (!s) return null;
+    var u;
+    try {
+      u = new URL(s);
+    } catch (e) {
+      return null;
+    }
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.search || u.hash) return null;
+    return (u.origin + u.pathname).replace(/\/+$/, '');
+  }
+
+  function cleanLogSelector(value) {
+    var s = String(value || '').trim();
+    if (!s) return DEFAULT_LOG_SELECTOR;
+    return s.length <= 200 && /^\{[^{}\n\r`]*\}$/.test(s) ? s : null;
+  }
+
+  // The body of POST /api/plugins/<id>/settings: the other jsonData fields kept, the secret only when it was changed
+  function settingsBody(meta, form) {
+    var jsonData = {};
+    var prev = isObject(meta.jsonData) ? meta.jsonData : {};
+    Object.keys(prev).forEach(function (k) {
+      jsonData[k] = prev[k];
+    });
+    jsonData.replayUrl = form.replayUrl;
+    if (form.lokiUid) jsonData.lokiUid = form.lokiUid;
+    else delete jsonData.lokiUid;
+    jsonData.logSelector = form.logSelector;
+    var body = { enabled: true, pinned: meta.pinned !== false, jsonData: jsonData };
+    if (form.secretChanged) body.secureJsonData = { replaySecret: form.secret };
+    return body;
+  }
+
+  // What the connection test found: { severity, title, text }
+  function connectionResult(status, body) {
+    if (status === 200 && isObject(body) && body.grafanaSecret === 'verified') {
+      return { severity: 'success', title: 'Connected. The replay server checks the shared secret.' };
+    }
+    if (status === 200 && isObject(body) && body.grafanaSecret === 'off') {
+      return {
+        severity: 'warning',
+        title: 'Connected, but the replay server does not check a secret.',
+        text: 'Anyone who can reach the replay server can read the sessions, and assets cannot be managed here. Set REPLAY_GRAFANA_SECRET on the replay server to the shared secret saved here.',
+      };
+    }
+    if (status === 401) return { severity: 'error', title: 'The replay server refused the shared secret.', text: 'Save the same value as REPLAY_GRAFANA_SECRET on the replay server.' };
+    if (status === 404) return { severity: 'error', title: 'This server does not look like a TelemetryKit Replay server (or it is older than 0.3.0).' };
+    if (status === 502 || status === 503 || status === 504 || status === 0) {
+      return { severity: 'error', title: 'Grafana could not reach the replay server.', text: 'Check the URL from the Grafana server’s point of view (for example http://127.0.0.1:12350 when both run on one host).' };
+    }
+    return { severity: 'error', title: 'Unexpected answer from the replay server (HTTP ' + status + ').' };
+  }
+
+  // How an entry stands: saved in Grafana, a default of the replay server, or both
+  function entryRows(defaults, overrides) {
+    var keys = {};
+    Object.keys(defaults || {}).forEach(function (k) {
+      keys[k] = true;
+    });
+    Object.keys(overrides || {}).forEach(function (k) {
+      keys[k] = true;
+    });
+    return Object.keys(keys)
+      .sort()
+      .map(function (key) {
+        var inDefaults = Object.prototype.hasOwnProperty.call(defaults || {}, key);
+        var inOverrides = Object.prototype.hasOwnProperty.call(overrides || {}, key);
+        return { key: key, source: inOverrides ? (inDefaults ? 'replaces' : 'grafana') : 'server', entry: inOverrides ? overrides[key] : defaults[key], fallback: inDefaults ? defaults[key] : null };
+      });
+  }
+
+  // A file name the replay server accepts, from an uploaded file's name (null for another type)
   function sanitizeFileName(name) {
     var m = /^(.*)\.(svg|png|webp)$/i.exec(String(name || ''));
     if (!m) return null;
@@ -148,160 +131,10 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
     return base.slice(0, 80) + '.' + m[2].toLowerCase();
   }
 
-  // The data URI with the type its file name says (the bytes are kept), and its decoded size; null when unusable
-  function normalizeDataUri(name, uri) {
-    if (!validFileName(name) || typeof uri !== 'string') return null;
-    var comma = uri.indexOf(',');
-    if (uri.slice(0, 5) !== 'data:' || comma < 0 || uri.slice(0, comma).indexOf(';base64') === -1) return null;
-    var b64 = uri.slice(comma + 1);
-    if (!b64 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
-    var size = (b64.length / 4) * 3 - (b64.slice(-2) === '==' ? 2 : b64.slice(-1) === '=' ? 1 : 0);
-    var type = FILE_TYPES[name.slice(name.lastIndexOf('.') + 1)];
-    return { uri: 'data:' + type + ';base64,' + b64, size: size };
-  }
+  // ---- small UI pieces (Grafana's components when present) ----
 
-  function filesBytes(files) {
-    return Object.keys(files).reduce(function (sum, name) {
-      var n = normalizeDataUri(name, files[name]);
-      return sum + (n ? n.size : 0);
-    }, 0);
-  }
-
-  // Problems of one entry (empty = fine). fileNames: the files it may name (saved here or on the replay server).
-  function checkEntry(entry, fileNames, themed) {
-    var problems = [];
-    if (!isObject(entry)) return ['must be a JSON object'];
-    var allowed = themed === false ? THEME_FIELDS : ENTRY_FIELDS;
-    Object.keys(entry).forEach(function (field) {
-      if (allowed.indexOf(field) === -1) problems.push('unknown field "' + field + '"' + (themed === false && field === 'file' ? ' (a theme can change icon and styles, not the file)' : ''));
-    });
-    if (entry.file !== undefined && themed !== false) {
-      if (!validFileName(entry.file)) problems.push('file must be a name like logo.svg (svg, png or webp)');
-      else if (fileNames.indexOf(entry.file) === -1) problems.push('file "' + entry.file + '" is not uploaded here (fine if the replay server has it)');
-    }
-    if (entry.fit !== undefined && FITS.indexOf(entry.fit) === -1) problems.push('fit must be one of ' + FITS.join(', '));
-    if (entry.icon !== undefined && (typeof entry.icon !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(entry.icon))) problems.push('icon must be an icon name (a-z, 0-9, - and _)');
-    ['background', 'color', 'border', 'borderRadius'].forEach(function (field) {
-      var v = entry[field];
-      if (v === undefined) return;
-      if (typeof v !== 'string' || !v.trim() || v.length > 64 || /[;{}<>\\]|url\(|expression/i.test(v)) problems.push(field + ' must be a plain CSS value (a colour like #1a0422, a length like 50%)');
-    });
-    if (themed !== false) {
-      ['light', 'dark'].forEach(function (theme) {
-        if (entry[theme] === undefined) return;
-        checkEntry(entry[theme], fileNames, false).forEach(function (p) {
-          problems.push(theme + ': ' + p);
-        });
-      });
-    }
-    return problems;
-  }
-
-  // The drafts (key -> JSON text) as assets, with the problems that block saving and the warnings that do not
-  function parseDrafts(drafts, fileNames) {
-    var assets = {};
-    var errors = [];
-    var warnings = [];
-    var keys = Object.keys(drafts);
-    if (keys.length > MAX_ENTRIES) errors.push('at most ' + MAX_ENTRIES + ' entries');
-    keys.forEach(function (key) {
-      if (!validKey(key)) return errors.push(key + ': the key may use letters, digits, ".", "-" and "_" (at most 64)');
-      var entry;
-      try {
-        entry = JSON.parse(drafts[key]);
-      } catch (e) {
-        return errors.push(key + ': not valid JSON (' + e.message + ')');
-      }
-      checkEntry(entry, fileNames).forEach(function (p) {
-        (/is not uploaded here/.test(p) ? warnings : errors).push(key + ': ' + p);
-      });
-      assets[key] = entry;
-    });
-    return { assets: assets, errors: errors, warnings: warnings };
-  }
-
-  // What is saved: the other jsonData fields as they were, plus assets and files
-  function buildJsonData(prev, assets, files) {
-    var out = {};
-    if (isObject(prev)) Object.keys(prev).forEach(function (k) {
-      out[k] = prev[k];
-    });
-    out.assets = assets;
-    out.files = files;
-    return out;
-  }
-
-  // An import: an export of this page ({ assets, files }), a plugin settings answer or a provisioning entry ({ jsonData }),
-  // or a bare replay server manifest (key -> entry)
-  function readImport(value) {
-    if (!isObject(value)) throw new Error('not a JSON object');
-    var src = isObject(value.jsonData) ? value.jsonData : value;
-    if (isObject(src.assets) || isObject(src.files)) {
-      return { assets: isObject(src.assets) ? src.assets : {}, files: isObject(src.files) ? src.files : {} };
-    }
-    return { assets: src, files: {} };
-  }
-
-  // A provisioning file for this app with these settings (JSON is valid YAML, so jsonData is written as JSON)
-  function provisioningYaml(jsonData, orgId) {
-    return (
-      '# Grafana provisioning file for the TelemetryKit Replay app (e.g. /etc/grafana/provisioning/plugins/' + PLUGIN_ID + '.yaml).\n' +
-      '# Grafana writes these settings over the ones saved in its database every time it starts.\n' +
-      'apiVersion: 1\n\napps:\n  - type: ' + PLUGIN_ID + '\n    org_id: ' + (Number(orgId) || 1) + '\n    disabled: false\n    jsonData: ' +
-      JSON.stringify(jsonData) +
-      '\n'
-    );
-  }
-
-  function readAsDataUrl(blob) {
-    return new Promise(function (resolve, reject) {
-      var reader = new FileReader();
-      reader.onload = function () {
-        resolve(String(reader.result));
-      };
-      reader.onerror = function () {
-        reject(reader.error || new Error('could not read the file'));
-      };
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  function download(name, text, type) {
-    var url = URL.createObjectURL(new Blob([text], { type: type }));
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () {
-      URL.revokeObjectURL(url);
-    }, 1000);
-  }
-
-  function saveSettings(body) {
-    var backendSrv = runtime.getBackendSrv ? runtime.getBackendSrv() : runtime.default && runtime.default.getBackendSrv && runtime.default.getBackendSrv();
-    if (backendSrv && backendSrv.post) return backendSrv.post(SETTINGS_URL, body);
-    return fetch(SETTINGS_URL, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (res) {
-      if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
-      return res.json();
-    });
-  }
-
-  function draftsOf(assets) {
-    var drafts = {};
-    Object.keys(assets || {}).forEach(function (key) {
-      drafts[key] = JSON.stringify(assets[key], null, 2);
-    });
-    return drafts;
-  }
-
-  var h = function () {
-    return R.createElement.apply(R, arguments);
-  };
   function Btn(props, label) {
-    var Button = UI.Button;
-    if (Button) return h(Button, props, label);
+    if (UI.Button) return h(UI.Button, props, label);
     var p = {};
     Object.keys(props).forEach(function (k) {
       if (k !== 'variant' && k !== 'size' && k !== 'icon' && k !== 'fill') p[k] = props[k];
@@ -309,13 +142,323 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
     return h('button', p, label);
   }
   function Note(severity, title, children) {
-    if (UI.Alert) return h(UI.Alert, { severity: severity, title: title }, children);
+    if (UI.Alert) return h(UI.Alert, { severity: severity, title: title }, children || null);
     return h('div', { role: 'status', style: { margin: '8px 0', padding: '8px 12px', border: '1px solid currentColor', borderRadius: 4 } }, h('strong', null, title), children ? h('div', null, children) : null);
   }
-  var sectionStyle = { margin: '24px 0 8px', fontSize: 18 };
+  function TextInput(props) {
+    if (UI.Input) return h(UI.Input, props);
+    return h('input', Object.assign({ style: { width: '100%', padding: 6 } }, props));
+  }
+  function Field(label, description, child) {
+    if (UI.Field) return h(UI.Field, { label: label, description: description }, child);
+    return h('label', { style: { display: 'block', margin: '12px 0' } }, h('div', { style: { fontWeight: 500 } }, label), description ? h('div', { style: { opacity: 0.7, fontSize: 12 } }, description) : null, child);
+  }
   var mono = { fontFamily: 'monospace', fontSize: 12 };
-  var tableStyle = { borderCollapse: 'collapse', width: '100%', maxWidth: 1000 };
   var cell = { padding: '6px 8px', borderBottom: '1px solid rgba(128,128,128,0.3)', verticalAlign: 'top', textAlign: 'left' };
+  var tableStyle = { borderCollapse: 'collapse', width: '100%', maxWidth: 1100 };
+  var areaStyle = Object.assign({ width: '100%', minWidth: 300, background: 'transparent', color: 'inherit', border: '1px solid rgba(128,128,128,0.5)', borderRadius: 2, padding: 6 }, mono);
+
+  function errorText(res, body) {
+    return 'HTTP ' + res.status + (isObject(body) && body.error ? ': ' + body.error : isObject(body) && body.message ? ': ' + body.message : '');
+  }
+  function request(method, url, body, type) {
+    var opts = { method: method, credentials: 'same-origin', headers: {} };
+    if (body !== undefined) {
+      opts.body = body;
+      if (type) opts.headers['Content-Type'] = type;
+    }
+    return fetch(url, opts).then(function (res) {
+      return res
+        .json()
+        .catch(function () {
+          return null;
+        })
+        .then(function (json) {
+          return { res: res, body: json };
+        });
+    });
+  }
+
+  // ---- the app page: the player ----
+
+  var scripts = {};
+  function scriptText(url) {
+    if (!scripts[url]) {
+      scripts[url] = fetch(url, { credentials: 'same-origin' }).then(function (res) {
+        if (!res.ok) throw Object.assign(new Error(url + ': HTTP ' + res.status), { status: res.status });
+        return res.text();
+      });
+      scripts[url].catch(function () {
+        delete scripts[url];
+      });
+    }
+    return scripts[url];
+  }
+  // rrweb-player is a UMD bundle: run it with a CommonJS module object, so it never meets Grafana's AMD loader
+  function loadRrwebPlayer(base) {
+    if (window.rrwebPlayer) return Promise.resolve();
+    return scriptText(base + 'assets/rrweb-player.js').then(function (code) {
+      var mod = { exports: {} };
+      new Function('module', 'exports', 'define', code)(mod, mod.exports, undefined); // eslint-disable-line no-new-func
+      window.rrwebPlayer = mod.exports;
+    });
+  }
+  function loadSessionLogs(base) {
+    if (window.SessionLogs) return Promise.resolve();
+    return scriptText(base + 'session-logs.js').then(function (code) {
+      new Function(code)(); // eslint-disable-line no-new-func
+    });
+  }
+
+  function currentSearch() {
+    var loc = locationService && locationService.getLocation ? locationService.getLocation() : window.location;
+    return (loc && loc.search) || '';
+  }
+
+  function PlayerMount() {
+    var hostRef = R.useRef(null);
+    var errState = R.useState(null);
+    var error = errState[0];
+    var setError = errState[1];
+
+    R.useEffect(function () {
+      var el = hostRef.current;
+      var destroyed = false;
+      var destroyers = [];
+      var listeners = [];
+      var lastSearch = currentSearch();
+      var base = playerBase();
+      var shadow = el.shadowRoot || el.attachShadow({ mode: 'open' });
+
+      var unlisten = null;
+      var hist = locationService && locationService.getHistory && locationService.getHistory();
+      if (hist && hist.listen) {
+        unlisten = hist.listen(function (loc) {
+          var search = ((loc && loc.location ? loc.location : loc) || {}).search || '';
+          if (search === lastSearch) return;
+          lastSearch = search;
+          listeners.forEach(function (fn) {
+            fn();
+          });
+        });
+      }
+
+      Promise.all([scriptText(base), loadRrwebPlayer(base), loadSessionLogs(base), scriptText(base + 'player.js')])
+        .then(function (results) {
+          if (destroyed) return;
+          var doc = new DOMParser().parseFromString(results[0], 'text/html');
+          var css = Array.prototype.map
+            .call(doc.querySelectorAll('style'), function (s) {
+              return s.textContent;
+            })
+            .join('\n');
+          Array.prototype.forEach.call(doc.body.querySelectorAll('script'), function (s) {
+            s.remove();
+          });
+          shadow.replaceChildren();
+          var link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = base + 'assets/rrweb-player.css';
+          var style = document.createElement('style');
+          style.textContent = scopeCss(css) + '\n.tk-replay-body { min-height: 100%; }';
+          var wrap = document.createElement('div');
+          wrap.className = 'tk-replay-body';
+          Array.prototype.slice.call(doc.body.childNodes).forEach(function (n) {
+            wrap.appendChild(document.importNode(n, true));
+          });
+          shadow.append(link, style, wrap);
+          window.TelemetryKitReplayHost = {
+            root: shadow,
+            apiBase: base,
+            grafanaBase: grafanaBase(),
+            search: currentSearch,
+            navigate: function (search) {
+              lastSearch = search || '';
+              if (locationService) locationService.push({ pathname: locationService.getLocation().pathname, search: lastSearch });
+              else window.history.pushState(null, '', window.location.pathname + lastSearch);
+            },
+            onLocation: function (fn) {
+              listeners.push(fn);
+            },
+            onDestroy: function (fn) {
+              destroyers.push(fn);
+            },
+          };
+          try {
+            new Function(results[3])(); // eslint-disable-line no-new-func
+          } finally {
+            delete window.TelemetryKitReplayHost;
+          }
+        })
+        .catch(function (e) {
+          if (!destroyed) setError(e);
+        });
+
+      return function () {
+        destroyed = true;
+        destroyers.forEach(function (fn) {
+          try {
+            fn();
+          } catch (e) {
+            // teardown is best effort
+          }
+        });
+        if (unlisten) unlisten();
+        shadow.replaceChildren();
+      };
+    }, []);
+
+    if (error) {
+      if (error.status === 401) return h('div', { style: { padding: 16 } }, Note('error', 'The replay server refused Grafana’s shared secret.', 'Check the shared secret on the plugin’s Configuration page.'));
+      var r = connectionResult(error.status || 0, null);
+      return h('div', { style: { padding: 16 } }, Note('error', 'The player could not load: ' + (error.status ? r.title : error.message), r.text || null));
+    }
+    return h('div', { ref: hostRef, style: { minHeight: 'calc(100vh - 56px)' } });
+  }
+
+  function ReplayPage(props) {
+    var meta = (props && props.meta) || {};
+    var jsonData = isObject(meta.jsonData) ? meta.jsonData : {};
+    if (!jsonData.replayUrl) {
+      return h(
+        'div',
+        { style: { padding: 16, maxWidth: 800 } },
+        Note('info', 'TelemetryKit Replay is not connected to a replay server yet.', h('span', null, 'An organization admin sets the replay server’s URL and shared secret on the ', h('a', { href: configPageUrl('configuration') }, 'Configuration page'), '.')),
+      );
+    }
+    return h(PlayerMount);
+  }
+
+  // ---- configuration page "Configuration": where the replay server and the logs are ----
+
+  function ConfigurationPage(props) {
+    var meta = (props.plugin && props.plugin.meta) || {};
+    var jd = isObject(meta.jsonData) ? meta.jsonData : {};
+    var secretSet = Boolean(meta.secureJsonFields && meta.secureJsonFields.replaySecret);
+    var formState = R.useState({ replayUrl: jd.replayUrl || '', lokiUid: jd.lokiUid || '', logSelector: jd.logSelector || DEFAULT_LOG_SELECTOR, secret: '', secretChanged: !secretSet });
+    var form = formState[0];
+    var setForm = formState[1];
+    var msgState = R.useState(null);
+    var msg = msgState[0];
+    var setMsg = msgState[1];
+    var busyState = R.useState(false);
+    var busy = busyState[0];
+    var setBusy = busyState[1];
+
+    function set(patch) {
+      setForm(function (prev) {
+        return Object.assign({}, prev, patch);
+      });
+    }
+    var url = cleanReplayUrl(form.replayUrl);
+    var selector = cleanLogSelector(form.logSelector);
+    var problems = [];
+    if (!url) problems.push('The replay server URL must be an http or https URL.');
+    if (!selector) problems.push('The log selector must be a LogQL stream selector like {source="faro"}.');
+    if (form.secretChanged && form.secret.length < 16) problems.push('The shared secret must be at least 16 characters (use a random one).');
+
+    function test() {
+      setBusy(true);
+      return request('GET', playerBase() + 'api/connection')
+        .then(function (r) {
+          setMsg(connectionResult(r.res.status, r.body));
+        })
+        .catch(function () {
+          setMsg(connectionResult(0, null));
+        })
+        .then(function () {
+          setBusy(false);
+        });
+    }
+
+    function save() {
+      if (problems.length) return;
+      var body = settingsBody(meta, { replayUrl: url, lokiUid: form.lokiUid, logSelector: selector, secret: form.secret, secretChanged: form.secretChanged });
+      setBusy(true);
+      request('POST', settingsUrl(), JSON.stringify(body), 'application/json')
+        .then(function (r) {
+          if (!r.res.ok) throw new Error(errorText(r.res, r.body));
+          meta.jsonData = body.jsonData;
+          meta.enabled = true;
+          if (form.secretChanged) {
+            meta.secureJsonFields = Object.assign({}, meta.secureJsonFields, { replaySecret: true });
+            set({ secret: '', secretChanged: false });
+          }
+          setMsg({ severity: 'success', title: 'Saved. Testing the connection…' });
+          // Grafana may take a moment to use new settings for its proxy routes
+          return new Promise(function (resolve) {
+            setTimeout(resolve, 1500);
+          }).then(test);
+        })
+        .catch(function (e) {
+          setMsg({ severity: 'error', title: 'Saving failed', text: String(e && e.message) });
+          setBusy(false);
+        });
+    }
+
+    var picker = RT.DataSourcePicker
+      ? h(RT.DataSourcePicker, {
+          current: form.lokiUid || null,
+          noDefault: true,
+          filter: function (ds) {
+            return ds.type === 'loki';
+          },
+          onChange: function (ds) {
+            set({ lokiUid: ds && ds.uid ? ds.uid : '' });
+          },
+        })
+      : h(TextInput, { value: form.lokiUid, placeholder: 'loki', onChange: function (e) {
+          set({ lokiUid: e.target.value.trim() });
+        } });
+
+    return h(
+      'div',
+      { style: { maxWidth: 720 } },
+      msg ? Note(msg.severity, msg.title, msg.text || null) : null,
+      Field(
+        'Replay server URL',
+        'Where the Grafana server reaches the TelemetryKit Replay server, e.g. http://127.0.0.1:12350. Viewers never call it directly: Grafana proxies the player and checks who may see it.',
+        h(TextInput, { value: form.replayUrl, placeholder: 'http://127.0.0.1:12350', 'aria-label': 'Replay server URL', onChange: function (e) {
+          set({ replayUrl: e.target.value });
+        } }),
+      ),
+      Field(
+        'Shared secret',
+        'The same value as REPLAY_GRAFANA_SECRET on the replay server. Grafana stores it encrypted and sends it only to the replay server.',
+        form.secretChanged
+          ? h(TextInput, { type: 'password', value: form.secret, autoComplete: 'new-password', 'aria-label': 'Shared secret', onChange: function (e) {
+              set({ secret: e.target.value });
+            } })
+          : h('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } }, h('span', null, 'Configured'), Btn({ variant: 'secondary', size: 'sm', onClick: function () {
+              set({ secretChanged: true, secret: '' });
+            } }, 'Reset')),
+      ),
+      Field('Loki data source', 'Where the apps’ Faro logs are, for the logs panel beside the replay. Viewers need access to it.', picker),
+      Field(
+        'Faro log selector',
+        'The LogQL stream selector of the Faro log lines in that data source.',
+        h(TextInput, { value: form.logSelector, 'aria-label': 'Faro log selector', style: mono, onChange: function (e) {
+          set({ logSelector: e.target.value });
+        } }),
+      ),
+      problems.length ? h('ul', { style: { color: '#e02f44', paddingLeft: 18 } }, problems.map(function (p) {
+        return h('li', { key: p }, p);
+      })) : null,
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, margin: '16px 0' } },
+        Btn({ variant: 'primary', disabled: busy || problems.length > 0, onClick: save }, busy ? 'Working…' : 'Save and test'),
+        Btn({ variant: 'secondary', disabled: busy || !jd.replayUrl, onClick: test }, 'Test connection'),
+      ),
+      h(
+        'p',
+        { style: { opacity: 0.8, fontSize: 12 } },
+        'Grafana provisioning can set these too: jsonData.replayUrl, jsonData.lokiUid, jsonData.logSelector and secureJsonData.replaySecret. Brand assets are kept on the replay server (Assets page), so provisioning never overwrites them.',
+      ),
+    );
+  }
+
+  // ---- configuration page "Assets": brand assets on the replay server ----
 
   function Preview(props) {
     var entry = props.entry;
@@ -329,33 +472,29 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
       { style: { display: 'flex', gap: 8 } },
       themes.map(function (pair) {
         var e = pair[1];
-        var src = typeof e.file === 'string' ? props.files[e.file] || (validFileName(e.file) ? '/replay/static-assets/' + e.file : null) : null;
         var style = { width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, overflow: 'hidden', border: '1px dashed rgba(128,128,128,0.5)' };
         if (typeof e.background === 'string') style.background = e.background;
         if (typeof e.color === 'string') style.color = e.color;
         if (typeof e.border === 'string') style.border = e.border;
         if (typeof e.borderRadius === 'string') style.borderRadius = e.borderRadius;
-        if (src) {
-          style.background = 'url("' + src.replace(/["\\\n]/g, '') + '") center / ' + (FITS.indexOf(e.fit) >= 0 ? e.fit : 'contain') + ' no-repeat';
-        }
-        return h(
-          'div',
-          { key: pair[0] || 'base', title: pair[0] ? pair[0] + ' theme' : 'default', style: { textAlign: 'center', fontSize: 10 } },
-          h('div', { style: style }, src ? null : typeof e.icon === 'string' ? e.icon : ''),
-          pair[0] || 'default',
-        );
+        var img =
+          typeof e.file === 'string' && /^[A-Za-z0-9._-]+\.(svg|png|webp)$/.test(e.file)
+            ? h('img', { src: playerBase() + 'static-assets/' + encodeURIComponent(e.file) + '?r=' + props.rev, alt: '', style: { width: '100%', height: '100%', objectFit: e.fit || 'contain' } })
+            : null;
+        return h('div', { key: pair[0] || 'base', style: { textAlign: 'center', fontSize: 10 } }, h('div', { style: style }, img || (typeof e.icon === 'string' ? e.icon : '')), pair[0] || 'default');
       }),
     );
   }
 
-  function AssetsConfigPage(props) {
-    var meta = (props.plugin && props.plugin.meta) || {};
-    var initial = isObject(meta.jsonData) ? meta.jsonData : {};
-    var st = R.useState(function () {
-      return { drafts: draftsOf(isObject(initial.assets) ? initial.assets : {}), files: isObject(initial.files) ? Object.assign({}, initial.files) : {}, dirty: false };
-    });
+  var SOURCE_LABEL = { grafana: 'Saved here', replaces: 'Saved here (replaces the server default)', server: 'Replay server default', new: 'New' };
+
+  function AssetsPage() {
+    var st = R.useState({ loading: true, error: null, defaults: {}, overrides: {}, files: [], limits: null });
     var state = st[0];
     var setState = st[1];
+    var draftsState = R.useState({});
+    var drafts = draftsState[0];
+    var setDrafts = draftsState[1];
     var msgState = R.useState(null);
     var msg = msgState[0];
     var setMsg = msgState[1];
@@ -365,165 +504,208 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
     var newKeyState = R.useState('');
     var newKey = newKeyState[0];
     var setNewKey = newKeyState[1];
-    var serverFilesState = R.useState([]);
-    var serverFiles = serverFilesState[0];
-    var setServerFiles = serverFilesState[1];
+    var revState = R.useState(Date.now());
+    var rev = revState[0];
+    var setRev = revState[1];
 
-    R.useEffect(function () {
-      fetch('/replay/api/assets', { credentials: 'same-origin' })
-        .then(function (res) {
-          return res.ok ? res.json() : {};
+    function setDraft(key, value) {
+      setDrafts(function (prev) {
+        var next = Object.assign({}, prev);
+        if (value === null) delete next[key];
+        else next[key] = value;
+        return next;
+      });
+    }
+
+    function load() {
+      return request('GET', manageBase() + 'assets')
+        .then(function (r) {
+          if (r.res.status === 404) throw new Error('Managing assets needs REPLAY_GRAFANA_SECRET on the replay server, the same shared secret on the Configuration page, and TelemetryKit Replay 0.3.0 or later.');
+          if (r.res.status === 401) throw new Error('The replay server refused Grafana’s shared secret. Check it on the Configuration page.');
+          if (r.res.status === 403) throw new Error('Only organization admins manage assets.');
+          if (r.res.status >= 500) throw new Error('Grafana could not reach the replay server (HTTP ' + r.res.status + '). Check the Configuration page.');
+          if (!r.res.ok || !isObject(r.body)) throw new Error(errorText(r.res, r.body));
+          setState({ loading: false, error: null, defaults: r.body.defaults || {}, overrides: r.body.overrides || {}, files: r.body.files || [], limits: r.body.limits || null });
+          setRev(Date.now());
         })
-        .then(function (manifest) {
-          var names = [];
-          Object.keys(isObject(manifest) ? manifest : {}).forEach(function (k) {
-            var f = manifest[k] && manifest[k].file;
-            if (validFileName(f) && names.indexOf(f) === -1) names.push(f);
+        .catch(function (e) {
+          setState(function (prev) {
+            return Object.assign({}, prev, { loading: false, error: e.message });
           });
-          setServerFiles(names);
-        })
-        .catch(function () {});
+        });
+    }
+    R.useEffect(function () {
+      load();
     }, []);
 
-    function update(patch) {
-      setState(function (prev) {
-        return Object.assign({}, prev, patch, { dirty: true });
-      });
+    function run(promise, done) {
+      setBusy(true);
+      return promise
+        .then(function (r) {
+          if (r && r.res && !r.res.ok) throw new Error(errorText(r.res, r.body));
+          if (done) setMsg({ severity: 'success', title: done });
+          return load();
+        })
+        .catch(function (e) {
+          setMsg({ severity: 'error', title: 'That did not work', text: e.message });
+        })
+        .then(function () {
+          setBusy(false);
+        });
     }
-    var fileNames = Object.keys(state.files).concat(serverFiles);
-    var parsed = parseDrafts(state.drafts, fileNames);
-    var bytes = filesBytes(state.files);
 
-    function addFiles(list) {
+    function upload(list) {
       var picked = Array.prototype.slice.call(list || []);
       if (!picked.length) return;
-      setBusy(true);
-      Promise.all(
-        picked.map(function (file) {
+      var errors = [];
+      var chain = Promise.resolve();
+      picked.forEach(function (file) {
+        chain = chain.then(function () {
           var name = sanitizeFileName(file.name);
-          if (!name) return Promise.resolve({ error: file.name + ': only SVG, PNG and WebP files' });
-          if (file.size > MAX_FILE_BYTES) return Promise.resolve({ error: file.name + ': larger than ' + MAX_FILE_BYTES / 1024 + ' KB' });
-          return readAsDataUrl(file).then(function (uri) {
-            var n = normalizeDataUri(name, uri);
-            return n ? { name: name, uri: n.uri } : { error: file.name + ': could not read it as an image' };
+          if (!name) {
+            errors.push(file.name + ': only SVG, PNG and WebP files');
+            return null;
+          }
+          return request('PUT', manageBase() + 'assets/files/' + encodeURIComponent(name), file, file.type || 'application/octet-stream').then(function (r) {
+            if (!r.res.ok) errors.push(file.name + ': ' + errorText(r.res, r.body));
           });
+        });
+      });
+      setBusy(true);
+      chain
+        .catch(function (e) {
+          errors.push(String(e && e.message));
+        })
+        .then(function () {
+          setMsg(errors.length ? { severity: 'error', title: 'Some files were not uploaded', text: errors.join('\n') } : { severity: 'success', title: 'Uploaded. The player uses them from the next session it opens.' });
+          return load();
+        })
+        .then(function () {
+          setBusy(false);
+        });
+    }
+
+    function saveEntry(key) {
+      var entry;
+      try {
+        entry = JSON.parse(drafts[key]);
+      } catch (e) {
+        setMsg({ severity: 'error', title: key + ': not valid JSON', text: e.message });
+        return;
+      }
+      run(
+        request('PUT', manageBase() + 'assets/entries/' + encodeURIComponent(key), JSON.stringify(entry), 'application/json').then(function (r) {
+          if (r.res.status === 400) {
+            throw new Error(key + ': ' + (r.body && r.body.error === 'unknown file' ? 'that file is not uploaded and the replay server has none of that name' : 'the replay server refused the entry (check the field names and values)'));
+          }
+          if (r.res.ok) setDraft(key, null);
+          return r;
         }),
-      )
-        .then(function (results) {
-          var files = Object.assign({}, state.files);
-          var errors = [];
-          results.forEach(function (r) {
-            if (r.error) return errors.push(r.error);
-            files[r.name] = r.uri;
-          });
-          if (Object.keys(files).length > MAX_FILES) errors.push('at most ' + MAX_FILES + ' files');
-          else if (filesBytes(files) > MAX_TOTAL_BYTES) errors.push('all files together may be at most ' + MAX_TOTAL_BYTES / 1024 / 1024 + ' MB');
-          else update({ files: files });
-          setMsg(errors.length ? { severity: 'error', title: 'Some files were not added', text: errors.join('\n') } : { severity: 'info', title: 'Files added. Save to use them.' });
-        })
-        .catch(function (e) {
-          setMsg({ severity: 'error', title: 'Could not read the files', text: String(e && e.message) });
-        })
-        .then(function () {
-          setBusy(false);
-        });
+        key + ' saved. The player uses it from the next session it opens.',
+      );
     }
 
-    function applyImport(imported, label) {
-      var files = Object.assign({}, state.files);
-      var skipped = [];
-      Object.keys(imported.files).forEach(function (name) {
-        var n = normalizeDataUri(name, imported.files[name]);
-        if (n && n.size <= MAX_FILE_BYTES) files[name] = n.uri;
-        else skipped.push(name);
-      });
-      var drafts = Object.assign({}, state.drafts, draftsOf(imported.assets));
-      update({ drafts: drafts, files: files });
-      setMsg({
-        severity: skipped.length ? 'warning' : 'info',
-        title: label + ': ' + Object.keys(imported.assets).length + ' entries, ' + (Object.keys(imported.files).length - skipped.length) + ' files. Review them and save.',
-        text: skipped.length ? 'Not imported (not an SVG, PNG or WebP data URI, or over ' + MAX_FILE_BYTES / 1024 + ' KB): ' + skipped.join(', ') : null,
-      });
+    function download() {
+      var merged = Object.assign({}, state.defaults, state.overrides);
+      var url = URL.createObjectURL(new Blob([JSON.stringify(merged, null, 2) + '\n'], { type: 'application/json' }));
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'assets.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 1000);
     }
 
-    function importServer() {
-      setBusy(true);
-      fetch('/replay/api/assets', { credentials: 'same-origin' })
-        .then(function (res) {
-          if (!res.ok) throw new Error('the replay server answered ' + res.status);
-          return res.json();
+    if (state.loading) return h('p', null, 'Loading…');
+    if (state.error) return Note('warning', 'Assets are not available', state.error);
+
+    var rows = entryRows(state.defaults, state.overrides);
+    Object.keys(drafts).forEach(function (key) {
+      if (
+        !rows.some(function (r) {
+          return r.key === key;
         })
-        .then(function (manifest) {
-          var names = [];
-          Object.keys(manifest).forEach(function (k) {
-            var f = manifest[k] && manifest[k].file;
-            if (validFileName(f) && names.indexOf(f) === -1) names.push(f);
-          });
-          return Promise.all(
-            names.map(function (name) {
-              return fetch('/replay/static-assets/' + encodeURIComponent(name), { credentials: 'same-origin' })
-                .then(function (res) {
-                  if (!res.ok) throw new Error(name + ': ' + res.status);
-                  return res.blob();
-                })
-                .then(readAsDataUrl)
-                .then(function (uri) {
-                  return [name, uri];
-                });
-            }),
-          ).then(function (pairs) {
-            var files = {};
-            pairs.forEach(function (p) {
-              files[p[0]] = p[1];
-            });
-            applyImport({ assets: manifest, files: files }, 'Imported from the replay server');
-          });
-        })
-        .catch(function (e) {
-          setMsg({ severity: 'error', title: 'Import from the replay server failed', text: String(e && e.message) });
-        })
-        .then(function () {
-          setBusy(false);
-        });
+      ) {
+        rows.push({ key: key, source: 'new', entry: null, fallback: null });
+      }
+    });
+    var limits = state.limits || {};
+    var used = state.files
+      .filter(function (f) {
+        return f.source === 'grafana';
+      })
+      .reduce(function (n, f) {
+        return n + f.size;
+      }, 0);
+
+    function fileRow(f) {
+      return h(
+        'tr',
+        { key: f.name + f.source },
+        h('td', { style: cell }, h('img', { src: playerBase() + 'static-assets/' + encodeURIComponent(f.name) + '?r=' + rev, alt: f.name, style: { width: 48, height: 48, objectFit: 'contain', background: 'repeating-conic-gradient(#8884 0 25%, transparent 0 50%) 0 / 12px 12px' } })),
+        h('td', { style: Object.assign({}, cell, mono) }, f.name),
+        h('td', { style: cell }, Math.max(1, Math.round(f.size / 1024)) + ' KB'),
+        h('td', { style: cell }, f.source === 'grafana' ? 'Uploaded here' : 'Replay server default'),
+        h(
+          'td',
+          { style: cell },
+          f.source === 'grafana'
+            ? Btn({ variant: 'destructive', size: 'sm', fill: 'text', disabled: busy, onClick: function () {
+                run(request('DELETE', manageBase() + 'assets/files/' + encodeURIComponent(f.name)), f.name + ' removed.');
+              } }, 'Remove')
+            : null,
+        ),
+      );
     }
 
-    function importFile(list) {
-      var file = list && list[0];
-      if (!file) return;
-      file
-        .text()
-        .then(function (text) {
-          applyImport(readImport(JSON.parse(text)), 'Imported ' + file.name);
-        })
-        .catch(function (e) {
-          setMsg({ severity: 'error', title: 'Could not import ' + file.name, text: String(e && e.message) });
-        });
+    function entryRow(row) {
+      var editing = Object.prototype.hasOwnProperty.call(drafts, row.key);
+      var previewEntry = row.entry;
+      if (editing) {
+        try {
+          previewEntry = JSON.parse(drafts[row.key]);
+        } catch (e) {
+          previewEntry = null;
+        }
+      }
+      var actions = editing
+        ? [
+            Btn({ key: 'save', variant: 'primary', size: 'sm', disabled: busy, onClick: function () {
+              saveEntry(row.key);
+            } }, 'Save'),
+            Btn({ key: 'cancel', variant: 'secondary', size: 'sm', fill: 'text', disabled: busy, onClick: function () {
+              setDraft(row.key, null);
+            } }, 'Cancel'),
+          ]
+        : [
+            Btn({ key: 'edit', variant: 'secondary', size: 'sm', disabled: busy, onClick: function () {
+              setDraft(row.key, JSON.stringify(row.entry, null, 2));
+            } }, row.source === 'server' ? 'Override' : 'Edit'),
+            row.source !== 'server'
+              ? Btn({ key: 'remove', variant: 'destructive', size: 'sm', fill: 'text', disabled: busy, onClick: function () {
+                  run(request('DELETE', manageBase() + 'assets/entries/' + encodeURIComponent(row.key)), row.source === 'replaces' ? row.key + ' removed: the server default applies again.' : row.key + ' removed.');
+                } }, 'Remove')
+              : null,
+          ];
+      return h(
+        'tr',
+        { key: row.key },
+        h('td', { style: Object.assign({ width: 220 }, cell) }, h('div', { style: mono }, row.key), h('div', { style: { fontSize: 11, opacity: 0.75, margin: '4px 0 8px' } }, SOURCE_LABEL[row.source]), h(Preview, { entry: previewEntry, rev: rev })),
+        h(
+          'td',
+          { style: cell },
+          editing
+            ? h('textarea', { value: drafts[row.key], rows: Math.min(12, drafts[row.key].split('\n').length + 1), spellCheck: false, 'aria-label': 'Entry ' + row.key, style: areaStyle, onChange: function (e) {
+                setDraft(row.key, e.target.value);
+              } })
+            : h('pre', { style: Object.assign({ margin: 0, whiteSpace: 'pre-wrap' }, mono) }, JSON.stringify(row.entry, null, 2)),
+        ),
+        h('td', { style: Object.assign({ whiteSpace: 'nowrap' }, cell) }, h('div', { style: { display: 'flex', gap: 4 } }, actions)),
+      );
     }
-
-    function save() {
-      if (parsed.errors.length) return;
-      var jsonData = buildJsonData(meta.jsonData, parsed.assets, state.files);
-      setBusy(true);
-      saveSettings({ enabled: meta.enabled !== false, pinned: meta.pinned !== false, jsonData: jsonData })
-        .then(function () {
-          meta.jsonData = jsonData;
-          setState(function (prev) {
-            return Object.assign({}, prev, { dirty: false });
-          });
-          setMsg({ severity: 'success', title: 'Saved. The player uses these assets from the next session it opens.' });
-        })
-        .catch(function (e) {
-          setMsg({ severity: 'error', title: 'Saving failed', text: String((e && (e.data && e.data.message)) || (e && e.message) || e) });
-        })
-        .then(function () {
-          setBusy(false);
-        });
-    }
-
-    var current = function () {
-      return buildJsonData(meta.jsonData, parsed.assets, state.files);
-    };
-    var fileInput = { type: 'file', disabled: busy, style: { display: 'block', margin: '8px 0' } };
 
     return h(
       'div',
@@ -531,167 +713,63 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
       h(
         'p',
         null,
-        'Brand assets the player draws in place of the boxes the apps leave out of a recording (logos, icon buttons, colours). ' +
-          'Entries and files saved here replace the replay server’s entries and files of the same key or name (REPLAY_ASSETS_DIR); the rest still come from the server.',
-      ),
-      Note(
-        'info',
-        'Provisioning',
-        'If a provisioning file configures this app, Grafana writes its settings over these every time it starts. ' +
-          'To keep what you save here, download the provisioning file below and put it in place of yours.',
+        'Brand assets the player draws in place of the parts the apps leave out of a recording (logos, icon buttons, colours). They are stored on the replay server. What you save here replaces the replay server’s defaults (REPLAY_ASSETS_DIR) of the same key or file name, and removing it brings the default back.',
       ),
       msg ? Note(msg.severity, msg.title, msg.text ? h('pre', { style: Object.assign({ whiteSpace: 'pre-wrap', margin: 0 }, mono) }, msg.text) : null) : null,
-
-      h('h3', { style: sectionStyle }, 'Files'),
-      h('p', null, 'SVG, PNG or WebP, at most ' + MAX_FILE_BYTES / 1024 + ' KB each and ' + MAX_TOTAL_BYTES / 1024 / 1024 + ' MB together (' + Math.round(bytes / 1024) + ' KB used). An entry uses one with "file": "<name>".'),
-      h('input', Object.assign({}, fileInput, { accept: '.svg,.png,.webp,image/svg+xml,image/png,image/webp', multiple: true, 'aria-label': 'Upload asset files', onChange: function (e) {
-        addFiles(e.target.files);
-        e.target.value = '';
-      } })),
-      Object.keys(state.files).length
-        ? h(
-            'table',
-            { style: tableStyle },
-            h('tbody', null,
-              Object.keys(state.files).sort().map(function (name) {
-                var n = normalizeDataUri(name, state.files[name]);
-                return h(
-                  'tr',
-                  { key: name },
-                  h('td', { style: cell }, h('img', { src: n ? n.uri : '', alt: name, style: { width: 48, height: 48, objectFit: 'contain', background: 'repeating-conic-gradient(#8884 0 25%, transparent 0 50%) 0 / 12px 12px' } })),
-                  h('td', { style: Object.assign({}, cell, mono) }, name),
-                  h('td', { style: cell }, n ? Math.max(1, Math.round(n.size / 1024)) + ' KB' : 'unusable'),
-                  h('td', { style: cell }, Btn({ variant: 'destructive', size: 'sm', fill: 'text', disabled: busy, onClick: function () {
-                    var files = Object.assign({}, state.files);
-                    delete files[name];
-                    update({ files: files });
-                  } }, 'Remove')),
-                );
-              }),
-            ),
-          )
-        : h('p', { style: { opacity: 0.7 } }, 'No files saved here.'),
-
-      h('h3', { style: sectionStyle }, 'Entries'),
+      h('h3', { style: { margin: '24px 0 8px' } }, 'Files'),
       h(
         'p',
         null,
-        'Each key is the data-tk-asset or data-tk-id of an element in the app. Fields: file and fit (contain, cover, fill, scale-down, none), icon, background, color, border, borderRadius; ' +
-          '"light" and "dark" change icon and styles for recordings of that theme.',
+        'SVG, PNG or WebP' +
+          (limits.maxFileBytes ? ', at most ' + Math.round(limits.maxFileBytes / 1024) + ' KB each' : '') +
+          (limits.maxBytes ? ' and ' + Math.round(limits.maxBytes / 1024 / 1024) + ' MB in all (' + Math.round(used / 1024) + ' KB used)' : '') +
+          '. An entry uses one with "file": "<name>".',
       ),
-      Object.keys(state.drafts).length
-        ? h(
-            'table',
-            { style: tableStyle },
-            h('tbody', null,
-              Object.keys(state.drafts).sort().map(function (key) {
-                var entry = null;
-                try {
-                  entry = JSON.parse(state.drafts[key]);
-                } catch (e) {
-                  entry = null;
-                }
-                var problems = entry ? checkEntry(entry, fileNames) : ['not valid JSON'];
-                return h(
-                  'tr',
-                  { key: key },
-                  h('td', { style: Object.assign({ width: 200 }, cell, mono) }, key, h('div', { style: { marginTop: 8 } }, h(Preview, { entry: entry, files: state.files }))),
-                  h(
-                    'td',
-                    { style: cell },
-                    h('textarea', {
-                      'aria-label': 'Entry ' + key,
-                      value: state.drafts[key],
-                      rows: Math.min(12, state.drafts[key].split('\n').length + 1),
-                      spellCheck: false,
-                      style: Object.assign({ width: '100%', minWidth: 320, background: 'transparent', color: 'inherit', border: '1px solid rgba(128,128,128,0.5)', borderRadius: 2, padding: 6 }, mono),
-                      onChange: function (e) {
-                        var drafts = Object.assign({}, state.drafts);
-                        drafts[key] = e.target.value;
-                        update({ drafts: drafts });
-                      },
-                    }),
-                    problems.length ? h('ul', { style: { margin: '4px 0', paddingLeft: 18, fontSize: 12 } }, problems.map(function (p) {
-                      return h('li', { key: p }, p);
-                    })) : null,
-                  ),
-                  h('td', { style: cell }, Btn({ variant: 'destructive', size: 'sm', fill: 'text', disabled: busy, onClick: function () {
-                    var drafts = Object.assign({}, state.drafts);
-                    delete drafts[key];
-                    update({ drafts: drafts });
-                  } }, 'Remove')),
-                );
-              }),
-            ),
-          )
-        : h('p', { style: { opacity: 0.7 } }, 'No entries saved here: the player uses the replay server’s.'),
+      h('input', { type: 'file', multiple: true, disabled: busy, accept: '.svg,.png,.webp,image/svg+xml,image/png,image/webp', 'aria-label': 'Upload asset files', style: { display: 'block', margin: '8px 0' }, onChange: function (e) {
+        upload(e.target.files);
+        e.target.value = '';
+      } }),
+      state.files.length ? h('table', { style: tableStyle }, h('tbody', null, state.files.map(fileRow))) : h('p', { style: { opacity: 0.7 } }, 'No files yet.'),
+      h('h3', { style: { margin: '24px 0 8px' } }, 'Entries'),
+      h(
+        'p',
+        null,
+        'Each key is the data-tk-asset or data-tk-id of an element in the app. Fields: file and fit (contain, cover, fill, scale-down, none), icon, background, color, border, borderRadius. "light" and "dark" change the icon and styles for recordings in that theme.',
+      ),
+      rows.length ? h('table', { style: tableStyle }, h('tbody', null, rows.map(entryRow))) : h('p', { style: { opacity: 0.7 } }, 'No entries yet.'),
       h(
         'div',
         { style: { display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' } },
-        h('input', {
-          'aria-label': 'New entry key',
-          placeholder: 'new key, e.g. brand-logo',
-          value: newKey,
-          style: Object.assign({ width: 260, padding: 6, background: 'transparent', color: 'inherit', border: '1px solid rgba(128,128,128,0.5)', borderRadius: 2 }, mono),
-          onChange: function (e) {
-            setNewKey(e.target.value.trim());
-          },
-        }),
-        Btn({ variant: 'secondary', disabled: busy || !validKey(newKey) || Object.prototype.hasOwnProperty.call(state.drafts, newKey), onClick: function () {
-          var drafts = Object.assign({}, state.drafts);
-          drafts[newKey] = '{\n  "icon": "add"\n}';
-          update({ drafts: drafts });
+        h('div', { style: { width: 280 } }, h(TextInput, { value: newKey, placeholder: 'new key, e.g. brand-logo', 'aria-label': 'New entry key', onChange: function (e) {
+          setNewKey(e.target.value.trim());
+        } })),
+        Btn({ variant: 'secondary', disabled: busy || !/^[A-Za-z0-9._-]{1,64}$/.test(newKey) || rows.some(function (r) {
+          return r.key === newKey;
+        }), onClick: function () {
+          setDraft(newKey, '{\n  "icon": "add"\n}');
           setNewKey('');
         } }, 'Add entry'),
       ),
-
-      h('h3', { style: sectionStyle }, 'Import and export'),
-      h(
-        'div',
-        { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
-        Btn({ variant: 'secondary', disabled: busy, onClick: importServer }, 'Import from the replay server'),
-        Btn({ variant: 'secondary', disabled: busy || parsed.errors.length > 0, onClick: function () {
-          download(PLUGIN_ID + '-assets.json', JSON.stringify(current(), null, 2) + '\n', 'application/json');
-        } }, 'Export JSON'),
-        Btn({ variant: 'secondary', disabled: busy || parsed.errors.length > 0, onClick: function () {
-          download(PLUGIN_ID + '.yaml', provisioningYaml(current(), meta.orgId || (window.grafanaBootData && window.grafanaBootData.user && window.grafanaBootData.user.orgId)), 'application/yaml');
-        } }, 'Download provisioning file'),
-        h('label', { style: { display: 'inline-flex', gap: 6, alignItems: 'center' } }, 'Import JSON:', h('input', Object.assign({}, fileInput, { accept: '.json,application/json', style: { display: 'inline-block' }, onChange: function (e) {
-          importFile(e.target.files);
-          e.target.value = '';
-        } }))),
-      ),
-
-      h(
-        'div',
-        { style: { margin: '24px 0', display: 'flex', gap: 8, alignItems: 'center' } },
-        Btn({ variant: 'primary', disabled: busy || !state.dirty || parsed.errors.length > 0, onClick: save }, busy ? 'Working…' : 'Save'),
-        Btn({ variant: 'secondary', disabled: busy || (!Object.keys(state.drafts).length && !Object.keys(state.files).length), onClick: function () {
-          update({ drafts: {}, files: {} });
-          setMsg({ severity: 'info', title: 'Cleared. Save to use only the replay server’s assets.' });
-        } }, 'Clear all'),
-        parsed.errors.length ? h('span', { style: { color: '#e02f44' } }, parsed.errors.length + ' problem(s) to fix before saving') : state.dirty ? h('span', null, 'Unsaved changes') : null,
-      ),
-      parsed.warnings.length ? Note('warning', 'Files the entries name that are not saved here', parsed.warnings.join('\n')) : null,
+      h('div', { style: { margin: '24px 0' } }, Btn({ variant: 'secondary', disabled: busy, onClick: download }, 'Download assets.json'), h('span', { style: { marginLeft: 8, fontSize: 12, opacity: 0.8 } }, 'The entries in use (defaults and saved here), for REPLAY_ASSETS_DIR.')),
     );
   }
 
   var plugin = new AppPlugin().setRootPage(ReplayPage);
   if (plugin.addConfigPage) {
-    plugin.addConfigPage({ title: 'Assets', icon: 'palette', id: 'assets', body: AssetsConfigPage });
+    plugin.addConfigPage({ title: 'Configuration', icon: 'cog', id: 'configuration', body: ConfigurationPage });
+    plugin.addConfigPage({ title: 'Assets', icon: 'palette', id: 'assets', body: AssetsPage });
   }
   return {
     plugin: plugin,
-    // pure helpers of the configuration page, for the tests
-    assetsConfig: {
+    // pure helpers, for the tests
+    helpers: {
+      scopeCss: scopeCss,
+      cleanReplayUrl: cleanReplayUrl,
+      cleanLogSelector: cleanLogSelector,
+      settingsBody: settingsBody,
+      connectionResult: connectionResult,
+      entryRows: entryRows,
       sanitizeFileName: sanitizeFileName,
-      normalizeDataUri: normalizeDataUri,
-      filesBytes: filesBytes,
-      checkEntry: checkEntry,
-      parseDrafts: parseDrafts,
-      buildJsonData: buildJsonData,
-      readImport: readImport,
-      provisioningYaml: provisioningYaml,
     },
   };
 });

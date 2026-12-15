@@ -45,6 +45,14 @@ export function config(env = process.env) {
     maxKeptBytes: num('REPLAY_MAX_KEPT_BYTES', 500 * 1024 * 1024),
     // Bearer secret of the admin API (empty = admin API off)
     adminSecret: env.REPLAY_ADMIN_SECRET || '',
+    // Shared secret of the Grafana app plugin's proxy routes (the plugin sends it in X-Replay-Grafana-Secret). Set: the
+    // player API answers only requests that carry it, and brand assets can be managed from Grafana. Empty: the
+    // player API trusts the reverse proxy in front of it (sign-in by auth_request), and assets are read-only.
+    grafanaSecret: env.REPLAY_GRAFANA_SECRET || '',
+    // Brand assets managed from Grafana (stored under dataDir/assets), on top of REPLAY_ASSETS_DIR
+    maxAssetFileBytes: num('REPLAY_MAX_ASSET_FILE_BYTES', 256 * 1024),
+    maxAssetFiles: num('REPLAY_MAX_ASSET_FILES', 100),
+    maxAssetBytes: num('REPLAY_MAX_ASSET_BYTES', 10 * 1024 * 1024),
     tokenTtlSec: num('REPLAY_TOKEN_TTL_SEC', 3600),
     maxChunkBytes: num('REPLAY_MAX_CHUNK_BYTES', 256 * 1024),
     maxChunkInflatedBytes: num('REPLAY_MAX_CHUNK_INFLATED_BYTES', 4 * 1024 * 1024),
@@ -72,6 +80,14 @@ export function sampled(sessionId, rate) {
     h = Math.imul(h, 0x01000193) >>> 0;
   }
   return h / 0xffffffff < rate;
+}
+
+/** Constant-time comparison of a header value with a configured secret; false when no secret is configured. */
+export function secretMatches(given, secret) {
+  if (!secret || typeof given !== 'string' || !given) return false;
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 /** Constant-time check of `Authorization: Bearer <secret>`; false when no secret is configured. */

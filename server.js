@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { config, sampled, sampleRateForIssuer, signUploadToken, verifyUploadToken, JwtVerifier, checkChunk, corsHeaders, adminAuthorized, keepUntil, keepReason, SESSION_ID_RE } from './lib.js';
+import { config, sampled, sampleRateForIssuer, signUploadToken, verifyUploadToken, JwtVerifier, checkChunk, corsHeaders, adminAuthorized, secretMatches, keepUntil, keepReason, SESSION_ID_RE } from './lib.js';
 
 const gunzip = promisify(zlib.gunzip);
 
@@ -15,7 +15,6 @@ const STATIC = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/player.js': ['player.js', 'text/javascript; charset=utf-8'],
   '/session-logs.js': ['session-logs.js', 'text/javascript; charset=utf-8'],
-  '/asset-config.js': ['asset-config.js', 'text/javascript; charset=utf-8'],
 };
 const PLAYER_ASSETS = {
   '/assets/rrweb-player.js': ['rrweb-player.umd.cjs', 'text/javascript; charset=utf-8'],
@@ -37,6 +36,20 @@ const ASSET_TYPES = {
   '.webp': 'image/webp',
 };
 const ASSET_FITS = new Set(['contain', 'cover', 'fill', 'scale-down', 'none']);
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const validAssetKey = key => ASSET_KEY_RE.test(key) && !RESERVED_KEYS.has(key);
+// What an uploaded file must look like: the image format its extension names; an SVG without scripts, event handlers,
+// foreign content or entity declarations (it is only ever drawn as an image, under a CSP without scripts, anyway)
+function assetBytesOk(name, data) {
+  const ext = path.extname(name);
+  if (ext === '.png') return data.length > 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (ext === '.webp') return data.length > 12 && data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP';
+  if (ext === '.svg') {
+    const text = data.toString('utf8');
+    return /<svg[\s>]/i.test(text) && !/<script|<foreignObject|javascript:|\son[a-z]+\s*=|<!ENTITY/i.test(text);
+  }
+  return false;
+}
 const isSafeAssetFile = name => typeof name === 'string' && ASSET_FILE_RE.test(name) && !name.includes('..') && !name.startsWith('.');
 
 // An entry may carry "light" and "dark" overrides (icon and style fields only), picked by the recording's theme in the player
@@ -403,55 +416,228 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
     res.end();
   }
 
-  async function serveAssetsManifest(res, dir) {
-    if (!dir) return json(res, 200, {});
+  // Brand assets: REPLAY_ASSETS_DIR (defaults, read-only) and dataDir/assets (managed from Grafana, see manage()). An
+  // entry or file of the managed set replaces the default of the same key or name.
+  const managedAssetsDir = path.join(cfg.dataDir, 'assets');
+
+  async function readManifest(dir) {
+    if (!dir) return {};
     let raw;
     try {
       raw = JSON.parse(await fs.readFile(path.join(dir, 'assets.json'), 'utf8'));
     } catch (err) {
       if (err.code !== 'ENOENT') log.warn(`assets manifest failed: ${err.message}`);
-      return json(res, 200, {});
+      return {};
     }
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return json(res, 200, {});
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     const manifest = {};
     for (const [key, entry] of Object.entries(raw)) {
-      if (!ASSET_KEY_RE.test(key) || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      if (!validAssetKey(key)) continue;
       const parsed = parseAssetEntry(entry);
       if (parsed) manifest[key] = parsed;
     }
-    return json(res, 200, manifest);
+    return manifest;
   }
 
-  async function serveStaticAsset(req, res, dir, rawName) {
-    if (!dir) return json(res, 404, { error: 'not found' });
+  async function serveAssetsManifest(res) {
+    return json(res, 200, { ...(await readManifest(cfg.assetsDir)), ...(await readManifest(managedAssetsDir)) });
+  }
+
+  // The asset file of that name: the managed copy first, then REPLAY_ASSETS_DIR (regular files only, no symlinks)
+  async function findAssetFile(name) {
+    if (!isSafeAssetFile(name)) return null;
+    for (const dir of [managedAssetsDir, cfg.assetsDir]) {
+      if (!dir) continue;
+      const baseDir = path.resolve(dir);
+      const target = path.resolve(baseDir, name);
+      if (!target.startsWith(baseDir + path.sep)) continue;
+      try {
+        const stat = await fs.lstat(target);
+        if (stat.isFile()) return { target, stat, managed: dir === managedAssetsDir };
+      } catch {
+        // not in this directory
+      }
+    }
+    return null;
+  }
+
+  async function listAssetFiles(dir) {
+    if (!dir) return [];
+    let names;
+    try {
+      names = await fs.readdir(dir);
+    } catch {
+      return [];
+    }
+    const files = [];
+    for (const name of names.sort()) {
+      if (!isSafeAssetFile(name)) continue;
+      try {
+        const stat = await fs.lstat(path.join(dir, name));
+        if (stat.isFile()) files.push({ name, size: stat.size });
+      } catch {
+        // removed meanwhile
+      }
+    }
+    return files;
+  }
+
+  async function serveStaticAsset(req, res, rawName) {
     let name;
     try {
       name = decodeURIComponent(rawName);
     } catch {
       return json(res, 404, { error: 'not found' });
     }
-    if (!isSafeAssetFile(name)) return json(res, 404, { error: 'not found' });
-    const baseDir = path.resolve(dir);
-    const target = path.resolve(baseDir, name);
-    if (!target.startsWith(baseDir + path.sep)) return json(res, 404, { error: 'not found' });
+    const found = await findAssetFile(name);
+    if (!found) return json(res, 404, { error: 'not found' });
     try {
-      const stat = await fs.lstat(target);
-      if (!stat.isFile()) return json(res, 404, { error: 'not found' });
-      const data = await fs.readFile(target);
-      const ext = path.extname(name);
-      res.writeHead(200, {
-        'Content-Type': ASSET_TYPES[ext],
-        'Content-Length': data.length,
-        'Cache-Control': 'public, max-age=3600',
+      const data = await fs.readFile(found.target);
+      // revalidated on every use: a file replaced from Grafana shows up at once
+      const etag = `"${crypto.createHash('sha256').update(data).digest('base64url').slice(0, 22)}"`;
+      const headers = {
+        'Cache-Control': 'no-cache',
+        ETag: etag,
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy':
           "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
         'Referrer-Policy': 'no-referrer',
-      });
+      };
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+      res.writeHead(200, { ...headers, 'Content-Type': ASSET_TYPES[path.extname(name)], 'Content-Length': data.length });
       res.end(req.method === 'HEAD' ? undefined : data);
     } catch {
       json(res, 404, { error: 'not found' });
     }
+  }
+
+  // ---- Brand assets managed from Grafana: only through the plugin's admin route (X-Replay-Grafana-Secret plus the
+  // role the route states, which Grafana checked), and only when REPLAY_GRAFANA_SECRET is set ----
+  const fromGrafana = req => secretMatches(req.headers['x-replay-grafana-secret'], cfg.grafanaSecret);
+  let assetWrites = Promise.resolve();
+  const serialized = fn => {
+    const run = assetWrites.then(fn, fn);
+    assetWrites = run.catch(() => {});
+    return run;
+  };
+  async function writeAtomic(file, data) {
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o750 });
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    await fs.writeFile(tmp, data, { mode: 0o640 });
+    await fs.rename(tmp, file);
+  }
+  const writeManagedManifest = manifest => writeAtomic(path.join(managedAssetsDir, 'assets.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+  async function manage(req, res, url) {
+    if (!cfg.grafanaSecret) return json(res, 404, { error: 'not found' });
+    if (!fromGrafana(req)) return json(res, 401, { error: 'unauthorized' });
+    if (req.headers['x-replay-grafana-role'] !== 'Admin') return json(res, 403, { error: 'forbidden' });
+
+    if (url.pathname === '/manage/assets') {
+      if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      const [defaults, overrides, defaultFiles, managedFiles] = await Promise.all([
+        readManifest(cfg.assetsDir),
+        readManifest(managedAssetsDir),
+        listAssetFiles(cfg.assetsDir),
+        listAssetFiles(managedAssetsDir),
+      ]);
+      const managedNames = new Set(managedFiles.map(f => f.name));
+      return json(res, 200, {
+        defaults,
+        overrides,
+        files: [...managedFiles.map(f => ({ ...f, source: 'grafana' })), ...defaultFiles.filter(f => !managedNames.has(f.name)).map(f => ({ ...f, source: 'server' }))],
+        limits: { maxFileBytes: cfg.maxAssetFileBytes, maxFiles: cfg.maxAssetFiles, maxBytes: cfg.maxAssetBytes },
+      });
+    }
+
+    const e = /^\/manage\/assets\/entries\/([A-Za-z0-9._-]{1,64})$/.exec(url.pathname);
+    if (e && validAssetKey(e[1])) {
+      const key = e[1];
+      if (req.method === 'PUT') {
+        let body;
+        try {
+          body = JSON.parse((await readBody(req, 16 * 1024)).toString('utf8'));
+        } catch {
+          return json(res, 400, { error: 'invalid entry' });
+        }
+        const entry = parseAssetEntry(body);
+        if (!entry) return json(res, 400, { error: 'invalid entry' });
+        if (entry.file && !(await findAssetFile(entry.file))) return json(res, 400, { error: 'unknown file' });
+        await serialized(async () => {
+          const overrides = await readManifest(managedAssetsDir);
+          overrides[key] = entry;
+          await writeManagedManifest(overrides);
+        });
+        log.info(`assets: entry ${key} saved from Grafana`);
+        return json(res, 200, { key, entry });
+      }
+      if (req.method === 'DELETE') {
+        const removed = await serialized(async () => {
+          const overrides = await readManifest(managedAssetsDir);
+          if (!Object.prototype.hasOwnProperty.call(overrides, key)) return false;
+          delete overrides[key];
+          await writeManagedManifest(overrides);
+          return true;
+        });
+        if (!removed) return json(res, 404, { error: 'not found' });
+        log.info(`assets: entry ${key} removed from Grafana`);
+        res.writeHead(204);
+        return res.end();
+      }
+      return json(res, 405, { error: 'method not allowed' });
+    }
+
+    const f = /^\/manage\/assets\/files\/([^/]+)$/.exec(url.pathname);
+    if (f) {
+      let name;
+      try {
+        name = decodeURIComponent(f[1]);
+      } catch {
+        return json(res, 404, { error: 'not found' });
+      }
+      if (!isSafeAssetFile(name)) return json(res, 400, { error: 'invalid file name' });
+      const target = path.join(managedAssetsDir, name);
+      if (req.method === 'PUT') {
+        let data;
+        try {
+          data = await readBody(req, cfg.maxAssetFileBytes);
+        } catch (err) {
+          if (err.status === 413) return json(res, 413, { error: 'file too large' });
+          throw err;
+        }
+        if (!assetBytesOk(name, data)) return json(res, 400, { error: 'not a valid file of that type' });
+        const result = await serialized(async () => {
+          const others = (await listAssetFiles(managedAssetsDir)).filter(x => x.name !== name);
+          if (others.length + 1 > cfg.maxAssetFiles || others.reduce((n, x) => n + x.size, 0) + data.length > cfg.maxAssetBytes) return 'full';
+          await writeAtomic(target, data);
+          return 'ok';
+        });
+        if (result === 'full') return json(res, 413, { error: 'asset storage full' });
+        log.info(`assets: file ${name} (${data.length} bytes) saved from Grafana`);
+        return json(res, 200, { name, size: data.length });
+      }
+      if (req.method === 'DELETE') {
+        const removed = await serialized(async () => {
+          try {
+            const stat = await fs.lstat(target);
+            if (!stat.isFile()) return false;
+            await fs.rm(target);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+        if (!removed) return json(res, 404, { error: 'not found' });
+        log.info(`assets: file ${name} removed from Grafana`);
+        res.writeHead(204);
+        return res.end();
+      }
+      return json(res, 405, { error: 'method not allowed' });
+    }
+    return json(res, 404, { error: 'not found' });
   }
 
   async function serveFile(req, res, dir, [file, type]) {
@@ -538,11 +724,13 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
     return json(res, 404, { error: 'not found' });
   }
 
-  // Player API: reached only through nginx /replay/ (IP allow-list + Grafana sign-in)
+  // Player API: through the Grafana app plugin's proxy route (REPLAY_GRAFANA_SECRET set, checked in the handler), or
+  // through a reverse proxy that signs viewers in (auth_request to Grafana)
   async function player(req, res, url) {
     const k = /^\/api\/sessions\/([A-Za-z0-9_-]{6,64})\/keep$/.exec(url.pathname);
     if (k && (req.method === 'POST' || req.method === 'DELETE')) {
-      if (!sameOrigin(req)) return json(res, 403, { error: 'origin' });
+      // through Grafana's proxy, Grafana's own CSRF check covers the write (and Host is this server's, not Grafana's)
+      if (!cfg.grafanaSecret && !sameOrigin(req)) return json(res, 403, { error: 'origin' });
       const meta = store.index.get(k[1]);
       if (!meta || meta.chunks === 0) return json(res, 404, { error: 'no replay' });
       if (req.method === 'DELETE') return unkeep(res, meta);
@@ -553,8 +741,10 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'method not allowed' });
     if (STATIC[url.pathname]) return serveFile(req, res, cfg.publicDir, STATIC[url.pathname]);
     if (PLAYER_ASSETS[url.pathname]) return serveFile(req, res, cfg.playerDir, PLAYER_ASSETS[url.pathname]);
-    if (url.pathname === '/api/assets') return serveAssetsManifest(res, cfg.assetsDir);
-    if (url.pathname.startsWith('/static-assets/')) return serveStaticAsset(req, res, cfg.assetsDir, url.pathname.slice('/static-assets/'.length));
+    if (url.pathname === '/api/assets') return serveAssetsManifest(res);
+    if (url.pathname.startsWith('/static-assets/')) return serveStaticAsset(req, res, url.pathname.slice('/static-assets/'.length));
+    // the plugin's configuration page checks the connection here: "verified" = the request carried the shared secret
+    if (url.pathname === '/api/connection') return json(res, 200, { grafanaSecret: cfg.grafanaSecret ? 'verified' : 'off', manageAssets: Boolean(cfg.grafanaSecret) });
     if (url.pathname === '/api/sessions') {
       const user = url.searchParams.get('user') || url.searchParams.get('user_id') || '';
       const platform = url.searchParams.get('platform') || '';
@@ -652,6 +842,8 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
       }
       if (url.pathname.startsWith('/admin/')) return await admin(req, res, url);
       if (url.pathname === '/healthz') return json(res, 200, { ok: true, sessions: store.index.size, bytes: store.totalBytes(), keptBytes: store.keptBytes() });
+      if (url.pathname === '/manage' || url.pathname.startsWith('/manage/')) return await manage(req, res, url);
+      if (cfg.grafanaSecret && !fromGrafana(req)) return json(res, 401, { error: 'unauthorized' });
       return await player(req, res, url);
     } catch (err) {
       log.error(`request failed: ${err.message}`);
@@ -680,7 +872,7 @@ async function main() {
   server.headersTimeout = 10000;
   server.listen(cfg.port, cfg.host, () =>
     console.info(
-      `session replay listening on ${cfg.host}:${cfg.port}, ${store.index.size} sessions, sample rate ${cfg.sampleRate}, ${cfg.alwaysRecord.length} always recorded, retention ${cfg.retentionDays} days, admin API ${cfg.adminSecret ? 'on' : 'off'}`,
+      `session replay listening on ${cfg.host}:${cfg.port}, ${store.index.size} sessions, sample rate ${cfg.sampleRate}, ${cfg.alwaysRecord.length} always recorded, retention ${cfg.retentionDays} days, admin API ${cfg.adminSecret ? 'on' : 'off'}, Grafana secret ${cfg.grafanaSecret ? 'on' : 'off'}`,
     ),
   );
 }

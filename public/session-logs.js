@@ -141,15 +141,33 @@
 
   const validSessionId = sid => typeof sid === 'string' && SESSION_ID_RE.test(sid);
 
-  function buildQuery(sid) {
-    return validSessionId(sid) ? `{source="faro"} |= "session_id=${sid}" | logfmt | session_id="${sid}"` : null;
+  // Where the logs are: the Loki data source (uid) and the stream selector of the Faro lines, from the Grafana app
+  // plugin's settings (lokiUid, logSelector); these defaults when unset or not usable
+  const DEFAULT_LOKI_UID = 'loki';
+  const DEFAULT_LOG_SELECTOR = '{source="faro"}';
+  const lokiUidOf = v => (typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) ? v : DEFAULT_LOKI_UID);
+  const logSelectorOf = v => (typeof v === 'string' && v.length <= 200 && /^\{[^{}\n\r`]*\}$/.test(v.trim()) ? v.trim() : DEFAULT_LOG_SELECTOR);
+  // Grafana's sub path ('' at the root): the part before /api/plugin-proxy/ when the player runs through the plugin
+  const grafanaBaseOf = pathname => {
+    const i = String(pathname || '').indexOf('/api/plugin-proxy/');
+    return i > 0 ? pathname.slice(0, i) : '';
+  };
+
+  function buildQuery(sid, selector) {
+    return validSessionId(sid) ? `${logSelectorOf(selector)} |= "session_id=${sid}" | logfmt | session_id="${sid}"` : null;
   }
 
-  function buildLokiUrl(sid, startMs, endMs, limit = MAX_LINES) {
-    const query = buildQuery(sid);
+  function buildLokiUrl(sid, startMs, endMs, limit = MAX_LINES, { base = '', lokiUid, logSelector } = {}) {
+    const query = buildQuery(sid, logSelector);
     if (!query || !Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
     const p = new URLSearchParams({ query, start: `${Math.floor(startMs)}000000`, end: `${Math.ceil(endMs)}000000`, limit: String(limit), direction: 'forward' });
-    return `/api/datasources/proxy/uid/loki/loki/api/v1/query_range?${p.toString()}`;
+    return `${base}/api/datasources/proxy/uid/${lokiUidOf(lokiUid)}/loki/api/v1/query_range?${p.toString()}`;
+  }
+
+  // Grafana Explore with the session's Faro logs
+  function exploreUrl(sid, { base = '', lokiUid, logSelector } = {}) {
+    const panes = { a: { datasource: lokiUidOf(lokiUid), queries: [{ refId: 'A', expr: `${logSelectorOf(logSelector)} | logfmt | session_id="${sid}"` }], range: { from: 'now-30d', to: 'now' } } };
+    return `${base}/explore?schemaVersion=1&panes=${encodeURIComponent(JSON.stringify(panes))}`;
   }
 
   // "m:ss.s" offset from the replay start, negative allowed
@@ -264,5 +282,5 @@
     return toks;
   }
 
-  root.SessionLogs = { parseLogfmt, parseFaroTimestamp, toEntries, currentIndex, buildLokiUrl, buildQuery, validSessionId, formatOffset, typeValue, toDetail, detailTokens, DETAIL_PREFIXES, MAX_LINES, PAD_MS };
+  root.SessionLogs = { parseLogfmt, parseFaroTimestamp, toEntries, currentIndex, buildLokiUrl, buildQuery, exploreUrl, lokiUidOf, logSelectorOf, grafanaBaseOf, DEFAULT_LOKI_UID, DEFAULT_LOG_SELECTOR, validSessionId, formatOffset, typeValue, toDetail, detailTokens, DETAIL_PREFIXES, MAX_LINES, PAD_MS };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

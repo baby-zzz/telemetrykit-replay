@@ -151,3 +151,22 @@ test('detailTokens renders pretty JSON', () => {
   );
   assert.ok(toks.some(t => t.t === 'boolean') && toks.some(t => t.t === 'number') && toks.some(t => t.t === 'null'));
 });
+
+test('Loki data source, log selector and Grafana sub path come from the plugin settings, with safe defaults', () => {
+  const at = SL.buildLokiUrl('JKy1Vcajv5', 0, 1000, 10, { base: '/grafana', lokiUid: 'P8E80F9AEF21F6940', logSelector: '{app="web", source="faro"}' });
+  assert.ok(at.startsWith('/grafana/api/datasources/proxy/uid/P8E80F9AEF21F6940/loki/api/v1/query_range?'));
+  assert.equal(new URL(at, 'http://x').searchParams.get('query'), '{app="web", source="faro"} |= "session_id=JKy1Vcajv5" | logfmt | session_id="JKy1Vcajv5"');
+  assert.equal(SL.lokiUidOf('../../api/admin'), 'loki');
+  assert.equal(SL.lokiUidOf(undefined), 'loki');
+  assert.equal(SL.logSelectorOf('{a="b"} | line_format "x"'), '{source="faro"}');
+  assert.equal(SL.logSelectorOf('{a="`"}'), '{source="faro"}');
+  assert.equal(SL.logSelectorOf(' {job="faro"} '), '{job="faro"}');
+  assert.equal(SL.grafanaBaseOf('/api/plugin-proxy/telemetrykit-replay-app/player/'), '');
+  assert.equal(SL.grafanaBaseOf('/grafana/api/plugin-proxy/telemetrykit-replay-app/player/'), '/grafana');
+  assert.equal(SL.grafanaBaseOf('/replay/'), '');
+  const explore = SL.exploreUrl('JKy1Vcajv5', { base: '/g', lokiUid: 'abc', logSelector: '{job="faro"}' });
+  assert.ok(explore.startsWith('/g/explore?schemaVersion=1&panes='));
+  const panes = JSON.parse(decodeURIComponent(explore.split('panes=')[1]));
+  assert.equal(panes.a.datasource, 'abc');
+  assert.equal(panes.a.queries[0].expr, '{job="faro"} | logfmt | session_id="JKy1Vcajv5"');
+});

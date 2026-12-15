@@ -28,16 +28,14 @@ async function withServer({ assetsDir }, fn) {
 }
 
 describe('static assets API and serving', () => {
-  it('serves the player page scripts, asset-config.js included', async () => {
+  it('serves the player page scripts', async () => {
     await withServer({ assetsDir: '' }, async ({ base }) => {
-      for (const file of ['player.js', 'session-logs.js', 'asset-config.js']) {
+      for (const file of ['player.js', 'session-logs.js']) {
         const res = await fetch(`${base}/${file}`);
         assert.equal(res.status, 200, file);
         assert.match(res.headers.get('content-type'), /^text\/javascript/);
         await res.arrayBuffer();
       }
-      const html = await (await fetch(`${base}/`)).text();
-      assert.ok(html.indexOf('src="asset-config.js"') < html.indexOf('src="player.js"') && html.includes('src="asset-config.js"'), 'asset-config.js loads before player.js');
     });
   });
 
@@ -88,7 +86,11 @@ describe('static assets API and serving', () => {
         const expectedType = entry.file.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
         assert.equal(assetRes.headers.get('content-type'), expectedType);
         assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
-        assert.equal(assetRes.headers.get('cache-control'), 'public, max-age=3600');
+        assert.equal(assetRes.headers.get('cache-control'), 'no-cache');
+        const etag = assetRes.headers.get('etag');
+        assert.match(etag, /^"[A-Za-z0-9_-]{22}"$/);
+        const again = await fetch(`${base}/static-assets/${entry.file}`, { headers: { 'If-None-Match': etag } });
+        assert.equal(again.status, 304);
         assert.match(assetRes.headers.get('content-security-policy'), /frame-ancestors 'self'/);
         assert.match(assetRes.headers.get('content-security-policy'), /default-src 'none'/);
         assert.ok((await assetRes.arrayBuffer()).byteLength > 0);

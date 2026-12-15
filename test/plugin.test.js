@@ -1,5 +1,5 @@
-// The Grafana app plugin's module (AMD, loaded by Grafana): it registers the root page and the "Assets" configuration
-// page; the configuration page's pure helpers are checked here.
+// The Grafana app plugin's module (AMD, loaded by Grafana) and its proxy routes: the root page, the Configuration and
+// Assets pages, and the pure helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,83 +21,101 @@ function loadModule() {
   let deps;
   const define = (names, factory) => {
     deps = names;
-    exported = factory({ AppPlugin }, { locationService: null }, { Button: () => null }, { createElement() {}, useState() {}, useRef() {}, useEffect() {} });
+    exported = factory({ AppPlugin }, { locationService: null, config: { appSubUrl: '' } }, { Button: () => null }, { createElement: (...a) => a, useState() {}, useRef() {}, useEffect() {} });
   };
   new Function('define', code)(define); // same realm, so deepEqual compares plain objects
   return { exported, configPages, deps };
 }
 
 const { exported, configPages, deps } = loadModule();
-const A = exported.assetsConfig;
-const svgUri = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`;
+const H = exported.helpers;
+const plugin = JSON.parse(fs.readFileSync(new URL('../grafana-plugin/plugin.json', import.meta.url), 'utf8'));
 
-test('registers the replay page and the Assets configuration page', () => {
+test('registers the replay page and the Configuration and Assets pages', () => {
   assert.deepEqual(deps, ['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react']);
   assert.equal(typeof exported.plugin.root, 'function');
-  assert.equal(configPages.length, 1);
-  assert.equal(configPages[0].id, 'assets');
-  assert.equal(configPages[0].title, 'Assets');
-  assert.equal(typeof configPages[0].body, 'function');
+  assert.deepEqual(configPages.map(p => [p.id, p.title]), [['configuration', 'Configuration'], ['assets', 'Assets']]);
 });
 
-test('sanitizeFileName: names the player accepts, other types refused', () => {
-  assert.equal(A.sanitizeFileName('Logo Main.SVG'), 'Logo-Main.svg');
-  assert.equal(A.sanitizeFileName('../../etc/x.png'), 'etc-x.png');
-  assert.equal(A.sanitizeFileName('.hidden.webp'), 'hidden.webp');
-  assert.equal(A.sanitizeFileName('a..b.png'), 'a.b.png');
-  assert.equal(A.sanitizeFileName('script.js'), null);
-  assert.equal(A.sanitizeFileName(''), null);
+test('proxy routes: Viewer player and Admin manage, both with the shared secret and their role', () => {
+  const routes = Object.fromEntries(plugin.routes.map(r => [r.path, r]));
+  assert.deepEqual(Object.keys(routes), ['player', 'manage']);
+  assert.ok(!'manage'.startsWith('player') && !'player'.startsWith('manage'), 'no route path is a prefix of the other');
+  assert.equal(routes.player.url, '{{ .JsonData.replayUrl }}');
+  assert.equal(routes.player.reqRole, 'Viewer');
+  assert.equal(routes.manage.url, '{{ .JsonData.replayUrl }}/manage');
+  assert.equal(routes.manage.reqRole, 'Admin');
+  for (const [path, role] of [['player', 'Viewer'], ['manage', 'Admin']]) {
+    const headers = Object.fromEntries(routes[path].headers.map(x => [x.name, x.content]));
+    assert.deepEqual(headers, { 'X-Replay-Grafana-Secret': '{{ .SecureJsonData.replaySecret }}', 'X-Replay-Grafana-Role': role });
+  }
 });
 
-test('normalizeDataUri: the type follows the file name, base64 only', () => {
-  const n = A.normalizeDataUri('logo.svg', svgUri.replace('image/svg+xml', 'application/octet-stream'));
-  assert.equal(n.uri, svgUri);
-  assert.equal(n.size, 41);
-  assert.equal(A.normalizeDataUri('logo.svg', 'data:image/svg+xml,<svg/>'), null);
-  assert.equal(A.normalizeDataUri('../logo.svg', svgUri), null);
-  assert.equal(A.normalizeDataUri('logo.svg', 'https://example.com/logo.svg'), null);
-  assert.equal(A.filesBytes({ 'a.svg': svgUri, 'b.svg': svgUri, 'bad.svg': 'x' }), 82);
+test('the root page asks for the Configuration page until a replay server is set', () => {
+  const page = exported.plugin.root({ meta: { jsonData: {} } });
+  assert.match(JSON.stringify(page), /not connected to a replay server yet/);
+  assert.match(JSON.stringify(page), /\/plugins\/telemetrykit-replay-app\?page=configuration/);
 });
 
-test('checkEntry: fields, values and themes', () => {
-  assert.deepEqual(A.checkEntry({ file: 'logo.svg', fit: 'cover' }, ['logo.svg']), []);
-  assert.deepEqual(A.checkEntry({ icon: 'add', background: '#fff', light: { background: '#000', color: '#fff' }, dark: { icon: 'close' } }, []), []);
-  assert.deepEqual(A.checkEntry([], []), ['must be a JSON object']);
-  assert.match(A.checkEntry({ file: 'logo.svg' }, [])[0], /not uploaded here/);
-  assert.match(A.checkEntry({ file: '../x.svg' }, [])[0], /file must be/);
-  assert.match(A.checkEntry({ fit: 'stretch' }, [])[0], /fit must be/);
-  assert.match(A.checkEntry({ icon: 'Back;' }, [])[0], /icon must be/);
-  assert.match(A.checkEntry({ background: 'url(https://evil.example/a.png)' }, [])[0], /background must be/);
-  assert.match(A.checkEntry({ color: '#fff; position: fixed' }, [])[0], /color must be/);
-  assert.match(A.checkEntry({ onclick: 'x' }, [])[0], /unknown field "onclick"/);
-  assert.match(A.checkEntry({ light: { file: 'logo.svg' } }, ['logo.svg'])[0], /^light: unknown field "file"/);
+test('scopeCss: the player page CSS for a shadow root', () => {
+  const css = ':root { --x: 1; }\n@media (prefers-color-scheme: dark) { :root { --x: 2; } }\n      body {\n margin: 0; }\ntbody { color: red; }\nbody, p { a: b }';
+  const out = H.scopeCss(css);
+  assert.ok(!out.includes(':root'));
+  assert.equal((out.match(/:host/g) || []).length, 2);
+  assert.match(out, /^\s+\.tk-replay-body \{/m);
+  assert.match(out, /^tbody \{/m);
+  assert.match(out, /\.tk-replay-body, p \{/);
 });
 
-test('parseDrafts: errors block saving, a file only the server may have is a warning', () => {
-  const r = A.parseDrafts({ ok: '{"icon":"add"}', remote: '{"file":"server.svg"}', broken: '{', 'bad key': '{}' }, []);
-  assert.deepEqual(Object.keys(r.assets).sort(), ['ok', 'remote']);
-  assert.equal(r.errors.length, 2);
-  assert.match(r.errors.join('\n'), /broken: not valid JSON/);
-  assert.match(r.errors.join('\n'), /bad key: the key may use/);
-  assert.deepEqual(r.warnings, ['remote: file "server.svg" is not uploaded here (fine if the replay server has it)']);
+test('cleanReplayUrl and cleanLogSelector', () => {
+  assert.equal(H.cleanReplayUrl(' http://127.0.0.1:12350/ '), 'http://127.0.0.1:12350');
+  assert.equal(H.cleanReplayUrl('https://replay.example.com/base//'), 'https://replay.example.com/base');
+  assert.equal(H.cleanReplayUrl('ftp://x'), null);
+  assert.equal(H.cleanReplayUrl('http://user:pw@x'), null);
+  assert.equal(H.cleanReplayUrl('http://x/?a=1'), null);
+  assert.equal(H.cleanReplayUrl('not a url'), null);
+  assert.equal(H.cleanReplayUrl(''), null);
+  assert.equal(H.cleanLogSelector(''), '{source="faro"}');
+  assert.equal(H.cleanLogSelector(' {job="faro", env="prod"} '), '{job="faro", env="prod"}');
+  assert.equal(H.cleanLogSelector('{a="b"} | json'), null);
+  assert.equal(H.cleanLogSelector('source="faro"'), null);
 });
 
-test('buildJsonData keeps other settings; readImport takes exports, settings, provisioning entries and manifests', () => {
-  assert.deepEqual(A.buildJsonData({ other: 1, assets: { old: {} } }, { a: { icon: 'add' } }, {}), { other: 1, assets: { a: { icon: 'add' } }, files: {} });
-  const exp = { assets: { a: { icon: 'add' } }, files: { 'l.svg': svgUri } };
-  assert.deepEqual(A.readImport(exp), exp);
-  assert.deepEqual(A.readImport({ enabled: true, jsonData: exp }), exp);
-  assert.deepEqual(A.readImport({ 'brand-logo': { file: 'logo.svg' } }), { assets: { 'brand-logo': { file: 'logo.svg' } }, files: {} });
-  assert.throws(() => A.readImport([]), /not a JSON object/);
+test('settingsBody keeps other settings and sends the secret only when changed', () => {
+  const meta = { pinned: true, jsonData: { other: 1, lokiUid: 'old' } };
+  assert.deepEqual(H.settingsBody(meta, { replayUrl: 'http://r', lokiUid: '', logSelector: '{s="f"}', secret: 'x'.repeat(20), secretChanged: false }), {
+    enabled: true,
+    pinned: true,
+    jsonData: { other: 1, replayUrl: 'http://r', logSelector: '{s="f"}' },
+  });
+  const withSecret = H.settingsBody({}, { replayUrl: 'http://r', lokiUid: 'P1', logSelector: '{s="f"}', secret: 'y'.repeat(20), secretChanged: true });
+  assert.deepEqual(withSecret.secureJsonData, { replaySecret: 'y'.repeat(20) });
+  assert.equal(withSecret.jsonData.lokiUid, 'P1');
 });
 
-test('provisioningYaml: a provisioning file whose jsonData round-trips', () => {
-  const jsonData = { assets: { a: { icon: 'add' } }, files: { 'l.svg': svgUri } };
-  const yaml = A.provisioningYaml(jsonData, 3);
-  assert.match(yaml, /^apiVersion: 1$/m);
-  assert.match(yaml, /^ {2}- type: telemetrykit-replay-app$/m);
-  assert.match(yaml, /^ {4}org_id: 3$/m);
-  const line = yaml.split('\n').find(l => l.startsWith('    jsonData: '));
-  assert.deepEqual(JSON.parse(line.slice('    jsonData: '.length)), jsonData);
-  assert.match(A.provisioningYaml(jsonData), /org_id: 1/);
+test('connectionResult explains each answer', () => {
+  assert.equal(H.connectionResult(200, { grafanaSecret: 'verified' }).severity, 'success');
+  assert.equal(H.connectionResult(200, { grafanaSecret: 'off' }).severity, 'warning');
+  assert.match(H.connectionResult(401, null).title, /refused the shared secret/);
+  assert.match(H.connectionResult(502, null).title, /could not reach/);
+  assert.match(H.connectionResult(0, null).title, /could not reach/);
+  assert.match(H.connectionResult(404, null).title, /older than 0\.3\.0/);
+  assert.match(H.connectionResult(418, null).title, /HTTP 418/);
+});
+
+test('entryRows: saved here, server default, or replacing it', () => {
+  const rows = H.entryRows({ a: { icon: 'add' }, b: { icon: 'back' } }, { b: { icon: 'close' }, c: { color: '#fff' } });
+  assert.deepEqual(rows, [
+    { key: 'a', source: 'server', entry: { icon: 'add' }, fallback: { icon: 'add' } },
+    { key: 'b', source: 'replaces', entry: { icon: 'close' }, fallback: { icon: 'back' } },
+    { key: 'c', source: 'grafana', entry: { color: '#fff' }, fallback: null },
+  ]);
+});
+
+test('sanitizeFileName: names the replay server accepts, other types refused', () => {
+  assert.equal(H.sanitizeFileName('Logo Main.SVG'), 'Logo-Main.svg');
+  assert.equal(H.sanitizeFileName('../../etc/x.png'), 'etc-x.png');
+  assert.equal(H.sanitizeFileName('.hidden.webp'), 'hidden.webp');
+  assert.equal(H.sanitizeFileName('a..b.png'), 'a.b.png');
+  assert.equal(H.sanitizeFileName('script.js'), null);
 });

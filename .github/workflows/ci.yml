@@ -24,6 +24,6 @@ jobs:
       - name: Install
         run: npm ci
       - name: Syntax check
-        run: node --check server.js && node --check lib.js && node --check public/player.js && node --check public/session-logs.js && node --check public/asset-config.js && node --check grafana-plugin/module.js
+        run: node --check server.js && node --check lib.js && node --check public/player.js && node --check public/session-logs.js && node --check grafana-plugin/module.js
       - name: Test
         run: npm test

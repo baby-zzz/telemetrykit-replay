@@ -5,7 +5,7 @@
   "id": "telemetrykit-replay-app",
   "autoEnabled": true,
   "info": {
-    "description": "Self-hosted rrweb session replay browser and player for TelemetryKit",
+    "description": "Self-hosted rrweb session replay browser and player for TelemetryKit, proxied by Grafana, with brand assets managed in Grafana",
     "author": {
       "name": "Baby Zzz's LLC"
     },
@@ -17,6 +17,26 @@
     "version": "0.2.0",
     "updated": "2026-12-13"
   },
+  "routes": [
+    {
+      "path": "player",
+      "url": "{{ .JsonData.replayUrl }}",
+      "reqRole": "Viewer",
+      "headers": [
+        { "name": "X-Replay-Grafana-Secret", "content": "{{ .SecureJsonData.replaySecret }}" },
+        { "name": "X-Replay-Grafana-Role", "content": "Viewer" }
+      ]
+    },
+    {
+      "path": "manage",
+      "url": "{{ .JsonData.replayUrl }}/manage",
+      "reqRole": "Admin",
+      "headers": [
+        { "name": "X-Replay-Grafana-Secret", "content": "{{ .SecureJsonData.replaySecret }}" },
+        { "name": "X-Replay-Grafana-Role", "content": "Admin" }
+      ]
+    }
+  ],
   "includes": [
     {
       "type": "page",

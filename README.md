@@ -14,7 +14,7 @@ Made by [Baby Zzz's](https://babyzzz.app/open-source).
   - Translucent fingertip touch indicators, CSS phone frame for `ios`/`android` sessions, dynamic portrait ↔ landscape switching, and instant inactive-gap skipping.
   - Built-in 24×24 SVG icon rendering for `data-tk-icon` plus configurable server-side `assets.json` logo/icon/style overrides (`REPLAY_ASSETS_DIR`) so clients never send image bytes. An entry may carry `light` and `dark` overrides (icon and styles) that apply to recordings of that theme (`data-tk-theme`, else the snapshot's background).
   - Session logs panel beside the replay: the session's Faro logs from Loki (through Grafana's data source proxy, with the viewer's own Grafana session; Loki data source uid `loki`, lines labelled `source="faro"`), highlighted in sync with playback, with details, hot keys, and a shareable URL.
-- **Grafana App Plugin (`grafana-plugin/`):** Zero-build Grafana 13+ App Plugin (`telemetrykit-replay-app`) adding a **TelemetryKit Replay** entry to Grafana's main sidebar that embeds `/replay/` on the same origin. The player's navigation is mirrored into Grafana's URL (refresh, links, Back/Forward). Its **Assets** configuration page edits the brand assets in Grafana (see "Brand assets in Grafana").
+- **Grafana App Plugin (`grafana-plugin/`):** Zero-build Grafana 13+ App Plugin (`telemetrykit-replay-app`) adding a **TelemetryKit Replay** entry to Grafana's main sidebar. Grafana signs viewers in and proxies the replay server through the plugin's routes (shared secret, Viewer and Admin roles), so the player needs no reverse-proxy sign-in of its own. The player opens inside Grafana's page with its state in Grafana's URL. A **Configuration** page connects the replay server and the Loki data source, and an **Assets** page manages the brand assets (see "Brand assets").
 
 ## Configuration
 
@@ -32,6 +32,8 @@ Made by [Baby Zzz's](https://babyzzz.app/open-source).
 | `REPLAY_RETENTION_DAYS` | `7` | Days after last upload before automatic deletion |
 | `REPLAY_MAX_KEEP_DAYS` / `REPLAY_MAX_KEPT_BYTES` | `90` / `500 MB` | Maximum keep duration and kept storage budget |
 | `REPLAY_ADMIN_SECRET` | *(empty)* | Bearer secret for `/admin/users/<sub>` and `/admin/sessions/<sid>/keep` (off when empty) |
+| `REPLAY_GRAFANA_SECRET` | *(empty)* | Shared secret of the Grafana app plugin (at least 16 characters). Set: the player and its API answer only requests from the plugin's proxy routes, and brand assets can be managed in Grafana. Empty: they trust the reverse proxy in front of them, and assets are read-only |
+| `REPLAY_MAX_ASSET_FILE_BYTES` / `REPLAY_MAX_ASSET_FILES` / `REPLAY_MAX_ASSET_BYTES` | `256 KB` / `100` / `10 MB` | Limits of the brand asset files uploaded from Grafana (stored in `REPLAY_DATA_DIR/assets`) |
 
 ## Installation
 
@@ -78,6 +80,8 @@ REPLAY_LISTEN_HOST=127.0.0.1
 REPLAY_PORT=12350
 REPLAY_DATA_DIR=/var/lib/telemetrykit-replay
 REPLAY_ASSETS_DIR=/etc/telemetrykit-replay/assets
+# The Grafana app plugin's shared secret (openssl rand -hex 32); the same value goes on the plugin's Configuration page
+REPLAY_GRAFANA_SECRET=<random-secret>
 REPLAY_ISSUERS=https://auth.example.com/realms/my-app
 REPLAY_ALLOWED_CLIENTS=my-app-mobile,my-app-web
 REPLAY_ALLOWED_ORIGINS=https://app.example.com
@@ -175,7 +179,7 @@ Note: the HMAC key for short-lived upload tokens is generated in memory on start
 
 ### 5. Expose behind a reverse proxy (nginx)
 
-Keep `telemetrykit-replay` bound to `127.0.0.1:12350` and terminate TLS/auth in your reverse proxy on the same host as Grafana. Expose `/replay/ingest/*` publicly (rate-limited, small request bodies), keep `/replay/admin/*` restricted to your backend's IP (if `REPLAY_ADMIN_SECRET` is configured), and gate `/replay/` behind Grafana authentication (`auth_request`):
+Keep `telemetrykit-replay` bound to `127.0.0.1:12350`. Only the apps' uploads need a public route: expose `/replay/ingest/*` (rate-limited, small request bodies) and keep `/replay/admin/*` restricted to your backend's IP (if `REPLAY_ADMIN_SECRET` is configured). Viewers reach the player through Grafana (step 6), which signs them in and proxies the replay server, so the player needs no route of its own.
 
 ```nginx
 # Add rate-limit zones in http {}:
@@ -218,7 +222,8 @@ location ^~ /replay/admin/ {
     proxy_read_timeout 15s;
 }
 
-# Player UI and session API: authenticated via Grafana session
+# Not needed with the Grafana app plugin. Only for the standalone player without REPLAY_GRAFANA_SECRET: the player UI
+# and session API behind the Grafana sign-in (auth_request)
 location ^~ /replay/ {
     auth_request /_replay_grafana_auth;
     error_page 401 = @replay_login;
@@ -260,14 +265,26 @@ sudo unzip -oq "telemetrykit-replay-grafana-plugin-v${VERSION}.zip" -d /var/lib/
 sudo chown -R grafana:grafana /var/lib/grafana/plugins/telemetrykit-replay-app
 ```
 
-Allow loading the unsigned plugin in `/etc/grafana/grafana.ini`:
+Allow loading the unsigned plugin in `/etc/grafana/grafana.ini`, then restart Grafana (`sudo systemctl restart grafana-server`):
 
 ```ini
 [plugins]
 allow_loading_unsigned_plugins = telemetrykit-replay-app
 ```
 
-Enable the plugin via provisioning (`/etc/grafana/provisioning/plugins/telemetrykit-replay-app.yaml`, matching [`grafana-plugin/provisioning.example.yaml`](grafana-plugin/provisioning.example.yaml)):
+The app enables itself. **TelemetryKit Replay** appears in Grafana's main sidebar at `/a/telemetrykit-replay-app` and asks an organization admin to connect it.
+
+### 7. Connect the plugin to the replay server
+
+In Grafana, open **Administration → Plugins and data → Plugins → TelemetryKit Replay → Configuration**:
+
+- **Replay server URL:** where the Grafana server reaches the replay server, e.g. `http://127.0.0.1:12350`.
+- **Shared secret:** the value of `REPLAY_GRAFANA_SECRET`. Grafana stores it encrypted.
+- **Loki data source** and **Faro log selector** (default `{source="faro"}`): where the logs panel beside the replay reads the session's Faro logs. Viewers need access to that data source.
+
+**Save and test** checks the connection. Grafana then proxies the player through the plugin's routes (`/api/plugin-proxy/telemetrykit-replay-app/player/...` for Viewers, `.../manage/...` for Admins), adding the shared secret, and the player opens inside Grafana's page. Its filters and the open session are in Grafana's URL, so links, refresh and Back/Forward work.
+
+The same settings can be provisioned (`/etc/grafana/provisioning/plugins/telemetrykit-replay-app.yaml`, see [`grafana-plugin/provisioning.example.yaml`](grafana-plugin/provisioning.example.yaml)):
 
 ```yaml
 apiVersion: 1
@@ -276,27 +293,30 @@ apps:
   - type: telemetrykit-replay-app
     org_id: 1
     disabled: false
+    jsonData:
+      replayUrl: http://127.0.0.1:12350
+      lokiUid: <loki-datasource-uid>
+      logSelector: '{source="faro"}'
+    secureJsonData:
+      replaySecret: $__file{/etc/grafana/telemetrykit-replay-secret}
 ```
 
-Then restart Grafana (`sudo systemctl restart grafana-server`). **TelemetryKit Replay** appears in Grafana's main sidebar at `/a/telemetrykit-replay-app`.
+As with any provisioned settings, Grafana writes them again every time it starts, so change them in the file rather than on the page.
 
-### Brand assets in Grafana
+### Brand assets
 
-Grafana org admins can edit the player's brand assets under **Administration → Plugins and data → Plugins → TelemetryKit Replay → Assets**, instead of (or on top of) `REPLAY_ASSETS_DIR`:
+The player draws brand assets in place of the parts the apps leave out of a recording: logos, icon buttons and their colours. They come from two places on the replay server:
 
-- **Files:** upload SVG, PNG or WebP files (at most 256 KB each, 2 MB and 50 files in all). They are stored as data URIs in the plugin's settings (`jsonData.files`) in Grafana's database.
-- **Entries:** the same entries as `assets.json` (`file`, `fit`, `icon`, `background`, `color`, `border`, `borderRadius`, `light`, `dark`), edited as JSON with a preview, in `jsonData.assets`.
-- **Import and export:** import the replay server's manifest and files (to start from `REPLAY_ASSETS_DIR`) or a JSON export; export as JSON, or as a provisioning file with these settings.
+- **Defaults:** `REPLAY_ASSETS_DIR` (`assets.json` and its files), read-only, typically kept in your configuration repository.
+- **Managed in Grafana:** organization admins upload files and edit entries under **Plugins → TelemetryKit Replay → Assets** (needs `REPLAY_GRAFANA_SECRET`). They are stored in `REPLAY_DATA_DIR/assets`. An entry or file saved there replaces the default of the same key or name, and removing it brings the default back.
 
-The player reads the plugin settings with the viewer's Grafana session (`GET /api/plugins/telemetrykit-replay-app/settings`) and merges them over the replay server's manifest: an entry or file saved in Grafana replaces the server's of the same key or name, the rest still come from the server. It validates every value again before using it. Outside Grafana the server's manifest alone applies.
-
-A provisioning file that configures the app makes Grafana write its `jsonData` over the saved settings every time Grafana starts, so edits made on the page are lost at the next restart. Either keep the settings in the provisioning file (**Download provisioning file** on the page gives one with the current settings), or rely on the plugin's `autoEnabled` and remove the provisioning file.
+Because they live on the replay server, not in Grafana's plugin settings, provisioning never overwrites them. **Download assets.json** on the Assets page gives the entries in use, to move into `REPLAY_ASSETS_DIR`.
 
 ## Development & Tests
 
 ```sh
 npm ci
-node --check server.js && node --check lib.js && node --check public/player.js && node --check public/session-logs.js && node --check public/asset-config.js && node --check grafana-plugin/module.js
+node --check server.js && node --check lib.js && node --check public/player.js && node --check public/session-logs.js && node --check grafana-plugin/module.js
 npm test
 ```
 

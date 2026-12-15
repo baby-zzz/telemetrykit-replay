@@ -2,7 +2,14 @@
 // ?session=<Faro session_id> plays one session; ?user=<Faro user_id>, ?from=..., ?to=..., ?platform=..., ?env=...,
 // ?kept=1, ?page=..., ?pageSize=... filter and paginate the session list.
 (() => {
-  const $ = id => document.getElementById(id);
+  // Host mode: the Grafana app plugin mounts this page's markup in a shadow root of its own page and sets
+  // window.TelemetryKitReplayHost first ({ root, apiBase, grafanaBase, search(), navigate(search), onLocation(fn),
+  // onDestroy(fn) }): the replay server is reached through Grafana's proxy route (apiBase) and Grafana's URL holds the
+  // query. Without it this is the standalone page served by the replay server itself.
+  const host = window.TelemetryKitReplayHost || null;
+  const root = host ? host.root : document;
+  const API = host ? host.apiBase : '';
+  const $ = id => root.getElementById(id);
   const status = text => ($('status').textContent = text);
   const el = (tag, attrs = {}, ...children) => {
     const e = document.createElement(tag);
@@ -17,10 +24,11 @@
   const fmtBytes = n => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
   const fmtTime = iso => (iso ? new Date(iso).toLocaleString() : '');
   const duration = m => (m.firstEventAt && m.lastEventAt ? `${Math.round((Date.parse(m.lastEventAt) - Date.parse(m.firstEventAt)) / 1000)} s` : '');
-  const faroLogsUrl = sid => {
-    const panes = { a: { datasource: 'loki', queries: [{ refId: 'A', expr: `{source="faro"} | logfmt | session_id="${sid}"` }], range: { from: 'now-30d', to: 'now' } } };
-    return `/explore?schemaVersion=1&orgId=1&panes=${encodeURIComponent(JSON.stringify(panes))}`;
-  };
+  // Grafana around the player: its sub path, and the plugin settings that say where the Faro logs are (read with the
+  // viewer's Grafana session when the player opens a session; the defaults outside Grafana)
+  const PLUGIN_SETTINGS_PATH = '/api/plugins/telemetrykit-replay-app/settings';
+  const grafana = { base: host ? host.grafanaBase : window.SessionLogs.grafanaBaseOf(location.pathname), lokiUid: undefined, logSelector: undefined };
+  const faroLogsUrl = sid => window.SessionLogs.exploreUrl(sid, grafana);
 
   const pad2 = n => String(n).padStart(2, '0');
   const parseTimeMs = v => {
@@ -58,7 +66,7 @@
   const presetBtns = [...filtersForm.querySelectorAll('button[data-preset]')];
 
   function readState() {
-    const p = new URLSearchParams(location.search);
+    const p = new URLSearchParams(host ? host.search() : location.search);
     const rawPage = Math.trunc(Number(p.get('page')));
     const rawSize = Math.trunc(Number(p.get('pageSize')));
     return {
@@ -144,6 +152,7 @@
   // Inside the Grafana app plugin (same-origin iframe) the parent page owns the address bar: the player keeps its own
   // history flat (replaceState) and posts the query to the plugin, which puts it into Grafana's URL (refresh, links, Back).
   const embedded = (() => {
+    if (host) return false;
     try {
       return window.parent !== window && window.parent.location.origin === location.origin;
     } catch {
@@ -152,6 +161,12 @@
   })();
   function navigate(href) {
     const nextUrl = new URL(href, location.href);
+    if (host) {
+      if (nextUrl.search === host.search()) return;
+      host.navigate(nextUrl.search);
+      route();
+      return;
+    }
     if (nextUrl.pathname === location.pathname && nextUrl.search === location.search) return;
     if (embedded) {
       history.replaceState(null, '', nextUrl.pathname + nextUrl.search);
@@ -216,7 +231,8 @@
     navigate('./');
   });
 
-  window.addEventListener('popstate', () => route());
+  if (host) host.onLocation(() => route());
+  else window.addEventListener('popstate', () => route());
 
   let activeAbort = null;
   let routeSeq = 0;
@@ -234,8 +250,8 @@
   // icon), and safe style overrides when mapped; unmapped blocked nodes keep the hatched box.
   const BLOCKED_STYLE = 'background: repeating-linear-gradient(45deg, #d9d9e3, #d9d9e3 8px, #c4c4d4 8px, #c4c4d4 16px) !important; outline: 2px dashed #b04060;';
   const ASSET_FILE_RE = /^[A-Za-z0-9._-]+\.(svg|png|webp)$/;
-  // file name -> URL of the files saved on the Grafana plugin's configuration page (object URLs, revoked per session)
-  let assetFileUrls = {};
+  // asset files come from the replay server next to this page (through Grafana's proxy, or /replay/)
+  const ASSET_BASE = host ? `${API}static-assets/` : new URL('static-assets/', location.href).pathname;
   const ASSET_FITS = new Set(['contain', 'cover', 'fill', 'scale-down', 'none']);
   const HEX_COLOR_RE = '#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})';
   const RGB_COLOR_RE = 'rgba?\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}(?:\\s*,\\s*(?:0|1|0?\\.\\d+|1\\.0+))?\\s*\\)';
@@ -474,7 +490,7 @@
       }
 
       if (asset?.file) {
-        let extra = `background: url('${AssetConfig.fileUrl(asset.file, assetFileUrls)}') center / ${asset.fit} no-repeat !important; border: none !important; outline: none !important;`;
+        let extra = `background: url('${ASSET_BASE}${asset.file}') center / ${asset.fit} no-repeat !important; border: none !important; outline: none !important;`;
         if (classes.includes('tk-id')) a.class = classes.filter(c => c !== 'tk-id').join(' ');
         if (a.rr_width && (parseFloat(a.rr_width) === 0 || parseFloat(a.rr_height) === 0)) {
           delete a.rr_width;
@@ -572,7 +588,7 @@
       }
     };
     async function send(method, body) {
-      const res = await fetch(`api/sessions/${encodeURIComponent(meta.sessionId)}/keep`, {
+      const res = await fetch(`${API}api/sessions/${encodeURIComponent(meta.sessionId)}/keep`, {
         method,
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -881,7 +897,7 @@
     const lastTs = events[events.length - 1].timestamp;
     const startMs = Math.min(events[0].timestamp, Date.parse(meta.firstEventAt) || Infinity) - SL.PAD_MS;
     const endMs = Math.max(lastTs, Date.parse(meta.lastEventAt) || 0) + SL.PAD_MS;
-    const url = SL.buildLokiUrl(sid, startMs, endMs);
+    const url = SL.buildLokiUrl(sid, startMs, endMs, SL.MAX_LINES, grafana);
     if (!url) {
       note('Could not load logs');
       details.hidden = true;
@@ -929,18 +945,15 @@
     filtersForm.hidden = true;
     const backHref = buildQuery(state, { includeSession: false });
     status('Loading…');
-    // brand assets: the replay server's manifest, with the entries and files saved on the Grafana plugin's
-    // configuration page over it (plugin settings, readable with the viewer's Grafana session; none outside Grafana)
-    const [data, serverAssets, pluginSettings] = await Promise.all([
-      getJson(`api/sessions/${encodeURIComponent(state.session)}`, signal),
-      getJson('api/assets', signal).catch(() => ({})),
-      getJson(AssetConfig.SETTINGS_URL, signal).catch(() => null),
+    const [data, assetMap, pluginSettings] = await Promise.all([
+      getJson(`${API}api/sessions/${encodeURIComponent(state.session)}`, signal),
+      getJson(`${API}api/assets`, signal).catch(() => ({})),
+      getJson(`${grafana.base}${PLUGIN_SETTINGS_PATH}`, signal).catch(() => null),
     ]);
     if (seq !== routeSeq) return;
-    const pluginData = pluginSettings && pluginSettings.jsonData;
-    const assetMap = AssetConfig.mergeAssets(serverAssets, pluginData);
-    for (const url of Object.values(assetFileUrls)) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
-    assetFileUrls = AssetConfig.objectUrls(AssetConfig.pluginFiles(pluginData));
+    const pluginData = (pluginSettings && pluginSettings.jsonData) || {};
+    grafana.lokiUid = pluginData.lokiUid;
+    grafana.logSelector = pluginData.logSelector;
     if (!data) {
       status('');
       $('meta').append(
@@ -1194,10 +1207,12 @@
     window.replayPlayer.addEventListener?.('ui-update-current-time', syncLogs);
     if (replayer?.on) for (const ev of ['start', 'pause', 'resume', 'skip-start', 'skip-end']) replayer.on(ev, syncLogs);
     // hot keys while the player page has focus: Space play/pause, left/right arrow previous/next log line
+    // the element itself, also inside the plugin's shadow root (where window listeners see the host element)
+    const origin = e => (e.composedPath && e.composedPath()[0]) || e.target;
     const isTyping = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
     const isSpace = e => e.key === ' ' || e.code === 'Space';
     const onKeyDown = e => {
-      if (seq !== routeSeq || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      if (seq !== routeSeq || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTyping(origin(e))) return;
       if (isSpace(e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -1214,7 +1229,7 @@
     };
     // a focused controller button would also "click" on the Space keyup
     const onKeyUp = e => {
-      if (isSpace(e) && !isTyping(e.target)) e.preventDefault();
+      if (isSpace(e) && !isTyping(origin(e))) e.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
@@ -1259,7 +1274,7 @@
     if (state.env) apiParams.set('env', state.env);
     if (state.kept) apiParams.set('kept', '1');
 
-    const data = await getJson(`api/sessions?${apiParams.toString()}`, signal);
+    const data = await getJson(`${API}api/sessions?${apiParams.toString()}`, signal);
     if (seq !== routeSeq || !data) return;
 
     setSelectOptions(platformSelect, 'All platforms', data.platforms || [], state.platform);
@@ -1326,5 +1341,12 @@
     });
   }
 
+  if (host) {
+    host.onDestroy(() => {
+      if (activeAbort) activeAbort.abort();
+      routeSeq += 1;
+      clearViews();
+    });
+  }
   route();
 })();
