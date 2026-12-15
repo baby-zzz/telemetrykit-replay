@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-15
+
+### Changed
+- Grafana proxies the player; connection settings and brand assets on the replay server (breaking)
+
+### Fixed
+- route patterns player/* and manage/*, load the player page as index.html
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
