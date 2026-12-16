@@ -12,7 +12,7 @@ Made by [Baby Zzz's](https://babyzzz.app/open-source).
 - **Mobile & web player UI (`public/`):**
   - Paginated session browser (newest first) with date range (`From`/`To` + `24h`/`7d`/`All`), platform, environment, user, and kept filters.
   - Translucent fingertip touch indicators, CSS phone frame for `ios`/`android` sessions, dynamic portrait ↔ landscape switching, and instant inactive-gap skipping.
-  - Built-in 24×24 SVG icon rendering for `data-tk-icon` plus configurable server-side `assets.json` logo/icon/style overrides (`REPLAY_ASSETS_DIR`) so clients never send image bytes. An entry may carry `light` and `dark` overrides (icon and styles) that apply to recordings of that theme (`data-tk-theme`, else the snapshot's background).
+  - Built-in 24×24 SVG icon rendering for `data-tk-icon` plus configurable server-side `assets.json` logo/icon/style overrides (`REPLAY_ASSETS_DIR`) so clients never send image bytes. An entry may carry `light` and `dark` overrides (icon and styles) that apply to recordings of that theme (`data-tk-theme`, else the snapshot's background). An entry may instead point at an https `url` (a CDN), which also replaces fonts and images in the recording's own CSS that a browser cannot load, and may list CSS `classes` that match blocked elements of recordings made before the app tagged them. Icons are drawn on blocked images too (see "Brand assets").
   - Session logs panel beside the replay: the session's Faro logs from Loki (through Grafana's data source proxy, with the viewer's own Grafana session; Loki data source uid `loki`, lines labelled `source="faro"`), highlighted in sync with playback, with details, hot keys, and a shareable URL.
 - **Grafana App Plugin (`grafana-plugin/`):** Zero-build Grafana 13+ App Plugin (`telemetrykit-replay-app`) adding a **TelemetryKit Replay** entry to Grafana's main sidebar. Grafana signs viewers in and proxies the replay server through the plugin's routes (shared secret, Viewer and Admin roles), so the player needs no reverse-proxy sign-in of its own. The player opens inside Grafana's page with its state in Grafana's URL. A **Configuration** page connects the replay server and the Loki data source, and an **Assets** page manages the brand assets (see "Brand assets").
 
@@ -94,7 +94,7 @@ REPLAY_RETENTION_DAYS=7
 # REPLAY_ADMIN_SECRET=<random-secret>
 ```
 
-Optional: to customize wireframe logos, icons, or button styling in the player UI without clients sending image bytes, create `REPLAY_ASSETS_DIR` with static `.svg`/`.png`/`.webp` files and an `assets.json` manifest keyed by `data-tk-asset` (or `data-tk-icon`):
+Optional: to customize wireframe logos, icons, or button styling in the player UI without clients sending image bytes, create `REPLAY_ASSETS_DIR` with static `.svg`/`.png`/`.webp` files and an `assets.json` manifest keyed by the `data-tk-asset` (or `data-tk-id`) of an element; "Brand assets" below lists every field:
 
 ```sh
 sudo install -d -m 0755 /etc/telemetrykit-replay/assets
@@ -115,7 +115,7 @@ Example `/etc/telemetrykit-replay/assets/assets.json`:
 }
 ```
 
-Only regular `.svg`, `.png`, and `.webp` files in `REPLAY_ASSETS_DIR` (no subdirectories, hidden files, `..`, or symlinks) are served at `/static-assets/<file>`.
+Only regular `.svg`, `.png`, and `.webp` files in `REPLAY_ASSETS_DIR` (no subdirectories, hidden files, `..`, or symlinks) are served at `/static-assets/<file>`. An entry with a `url` instead of a `file` needs no file here: viewers' browsers load it from that address.
 
 ### 4. Run with systemd
 
