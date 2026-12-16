@@ -482,7 +482,10 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
           typeof e.file === 'string' && /^[A-Za-z0-9._-]+\.(svg|png|webp)$/.test(e.file)
             ? h('img', { src: playerBase() + 'static-assets/' + encodeURIComponent(e.file) + '?r=' + props.rev, alt: '', style: { width: '100%', height: '100%', objectFit: e.fit || 'contain' } })
             : null;
-        return h('div', { key: pair[0] || 'base', style: { textAlign: 'center', fontSize: 10 } }, h('div', { style: style }, img || (typeof e.icon === 'string' ? e.icon : '')), pair[0] || 'default');
+        // a CDN url is named, not loaded: the preview never makes the admin's browser contact a third-party host
+        var cdn = !img && typeof e.url === 'string' && /^https:\/\/([A-Za-z0-9.-]+)/.exec(e.url);
+        var label = cdn ? cdn[1] : typeof e.icon === 'string' ? e.icon : '';
+        return h('div', { key: pair[0] || 'base', style: { textAlign: 'center', fontSize: 10 } }, h('div', { style: style, title: cdn ? e.url : undefined }, img || label), pair[0] || 'default');
       }),
     );
   }
@@ -735,7 +738,7 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
       h(
         'p',
         null,
-        'Each key is the data-tk-asset or data-tk-id of an element in the app. Fields: file and fit (contain, cover, fill, scale-down, none), icon, background, color, border, borderRadius. "light" and "dark" change the icon and styles for recordings in that theme.',
+        'Each key is the data-tk-asset or data-tk-id of an element in the app. Fields: file and fit (contain, cover, fill, scale-down, none), icon, background, color, border, borderRadius. Instead of a file, url names an https address (a CDN); "{ext}" in it stands for the extension of the recorded resource it replaces (fonts in the recording\'s CSS, looked up by file name without the build hash). classes (a list of CSS class names) also matches blocked elements with one of those classes, or whose parent has one. "light" and "dark" change the icon and styles for recordings in that theme.',
       ),
       rows.length ? h('table', { style: tableStyle }, h('tbody', null, rows.map(entryRow))) : h('p', { style: { opacity: 0.7 } }, 'No entries yet.'),
       h(

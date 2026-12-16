@@ -101,7 +101,7 @@ const startSession = (base, sid, token = jwt(good())) =>
   fetch(`${base}/ingest/session`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: 'https://babyzzz.app' },
-    body: JSON.stringify({ sessionId: sid, app: 'baby-zzz', version: '1.0.0', platform: 'android', environment: 'development' }),
+    body: JSON.stringify({ sessionId: sid, app: 'baby-zzz', version: '1.0.0+42', platform: 'android', environment: 'development' }),
   });
 const gz = events => zlib.gzipSync(Buffer.from(JSON.stringify(events)));
 const upload = (base, token, seq, body) => fetch(`${base}/ingest/chunk?seq=${seq}`, { method: 'POST', headers: { Authorization: `Replay ${token}`, Origin: 'https://babyzzz.app' }, body });
@@ -149,6 +149,7 @@ test('ingest: session, chunks, caps, playback API, retention', async () => {
     );
     const one = await (await fetch(`${base}/api/sessions/sess0001`)).json();
     assert.equal(one.events.length, 2);
+    assert.equal(one.meta.version, '1.0.0+42', 'the build number keeps its +');
     assert.equal((await fetch(`${base}/api/sessions/nosuch01`)).status, 404);
 
     // retention

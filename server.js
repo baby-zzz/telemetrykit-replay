@@ -22,6 +22,7 @@ const PLAYER_ASSETS = {
 };
 const ASSET_FILE_RE = /^[A-Za-z0-9._-]+\.(svg|png|webp)$/;
 const ASSET_KEY_RE = /^[A-Za-z0-9._-]+$/;
+const ASSET_CLASS_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const ASSET_ICON_RE = /^[a-z0-9_-]{1,32}$/;
 const HEX_COLOR_RE = '#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})';
 const RGB_COLOR_RE = 'rgba?\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}(?:\\s*,\\s*(?:0|1|0?\\.\\d+|1\\.0+))?\\s*\\)';
@@ -50,13 +51,29 @@ function assetBytesOk(name, data) {
   }
   return false;
 }
+// A CDN instead of a file: https only, and nothing that could leave a CSS url('...') (quotes, parentheses, spaces,
+// backslashes); "{ext}" stands for the extension of the recorded resource it replaces (fonts in the recording's CSS)
+const ASSET_URL_RE = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/[A-Za-z0-9._~%/@+{}-]*$/;
+export const isSafeAssetUrl = url => typeof url === 'string' && url.length <= 512 && ASSET_URL_RE.test(url);
 const isSafeAssetFile = name => typeof name === 'string' && ASSET_FILE_RE.test(name) && !name.includes('..') && !name.startsWith('.');
 
 // An entry may carry "light" and "dark" overrides (icon and style fields only), picked by the recording's theme in the player
 function parseAssetEntry(entry, { themed = true } = {}) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
   const out = {};
-  if (!themed && entry.file !== undefined) return null;
+  if (!themed && (entry.file !== undefined || entry.url !== undefined || entry.classes !== undefined)) return null;
+  // CSS classes of blocked elements (or of their parent) the entry also stands for, for recordings without data-tk-asset
+  if (entry.classes !== undefined) {
+    if (!Array.isArray(entry.classes) || entry.classes.length === 0 || entry.classes.length > 16) return null;
+    if (!entry.classes.every(c => typeof c === 'string' && ASSET_CLASS_RE.test(c))) return null;
+    out.classes = [...new Set(entry.classes)];
+  }
+  if (entry.file !== undefined && entry.url !== undefined) return null;
+  if (entry.url !== undefined) {
+    if (!isSafeAssetUrl(entry.url)) return null;
+    out.url = entry.url;
+    if (entry.fit !== undefined) out.fit = typeof entry.fit === 'string' && ASSET_FITS.has(entry.fit) ? entry.fit : 'contain';
+  }
   if (entry.file !== undefined) {
     if (!isSafeAssetFile(entry.file)) return null;
     out.file = entry.file;
@@ -271,7 +288,8 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks);
 }
 
-const str = (v, max = 64) => (typeof v === 'string' ? v.slice(0, max).replace(/[^\w.\- /:()]/g, '') : '');
+// '+' for versions with a build number, like 1.4.2+57
+const str = (v, max = 64) => (typeof v === 'string' ? v.slice(0, max).replace(/[^\w.\-+ /:()]/g, '') : '');
 const shortId = sid => `${sid.slice(0, 4)}…`;
 // for refusal logs only: issuer host, client and the first 8 characters of the key id (no token, no user)
 function tokenHint(token) {
@@ -640,7 +658,16 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
     return json(res, 404, { error: 'not found' });
   }
 
-  async function serveFile(req, res, dir, [file, type]) {
+  // the CDN origins the asset entries name (their "url"): the standalone page's CSP admits these for images and fonts
+  async function assetOrigins() {
+    const merged = { ...(await readManifest(cfg.assetsDir)), ...(await readManifest(managedAssetsDir)) };
+    const origins = new Set();
+    for (const entry of Object.values(merged)) if (entry && isSafeAssetUrl(entry.url)) origins.add(new URL(entry.url).origin);
+    return [...origins].sort((a, b) => a.localeCompare(b));
+  }
+
+  async function serveFile(req, res, dir, [file, type], cdnOrigins = []) {
+    const cdn = cdnOrigins.map(o => ` ${o}`).join('');
     try {
       const data = await fs.readFile(path.join(dir, file));
       res.writeHead(200, {
@@ -650,7 +677,7 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
         'X-Content-Type-Options': 'nosniff',
         // Recorded DOM is replayed in rrweb's sandboxed iframe (no allow-scripts); the CSP is a second barrier
         'Content-Security-Policy':
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'",
+          `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${cdn}; font-src 'self' data:${cdn}; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'`,
         'Referrer-Policy': 'no-referrer',
       });
       res.end(req.method === 'HEAD' ? undefined : data);
@@ -739,7 +766,7 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
       return keep(res, meta, body, 'player');
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'method not allowed' });
-    if (STATIC[url.pathname]) return serveFile(req, res, cfg.publicDir, STATIC[url.pathname]);
+    if (STATIC[url.pathname]) return serveFile(req, res, cfg.publicDir, STATIC[url.pathname], STATIC[url.pathname][1].startsWith('text/html') ? await assetOrigins() : []);
     if (PLAYER_ASSETS[url.pathname]) return serveFile(req, res, cfg.playerDir, PLAYER_ASSETS[url.pathname]);
     if (url.pathname === '/api/assets') return serveAssetsManifest(res);
     if (url.pathname.startsWith('/static-assets/')) return serveStaticAsset(req, res, url.pathname.slice('/static-assets/'.length));

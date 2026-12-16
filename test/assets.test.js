@@ -195,4 +195,40 @@ describe('static assets API and serving', () => {
       }
     });
   });
+
+  it('accepts an https CDN url instead of a file and refuses unsafe ones', async t => {
+    const assetsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-assets-url-'));
+    t.after(() => fs.rm(assetsDir, { recursive: true, force: true }));
+    await fs.writeFile(
+      path.join(assetsDir, 'assets.json'),
+      JSON.stringify({
+        'cdn-font': { url: 'https://cdn.example.com/fonts/Icons.{ext}' },
+        'cdn-image': { url: 'https://cdn.example.com/img/a.png', fit: 'cover' },
+        'http-url': { url: 'http://cdn.example.com/a.png' },
+        'quote-url': { url: "https://cdn.example.com/a.png');x:url('" },
+        'space-url': { url: 'https://cdn.example.com/a b.png' },
+        'paren-url': { url: 'https://cdn.example.com/a(1).png' },
+        'file-and-url': { file: 'logo.svg', url: 'https://cdn.example.com/a.png' },
+        'themed-url': { light: { url: 'https://cdn.example.com/a.png' } },
+        'by-class': { file: 'logo.svg', classes: ['user-icon', 'user-icon', 'panel_avatar'] },
+        'bad-class': { file: 'logo.svg', classes: ['a b'] },
+        'css-class': { file: 'logo.svg', classes: ['x{}'] },
+        'empty-classes': { file: 'logo.svg', classes: [] },
+        'themed-classes': { dark: { classes: ['user-icon'] } },
+      }),
+    );
+    await withServer({ assetsDir }, async ({ base }) => {
+      const manifest = await (await fetch(`${base}/api/assets`)).json();
+      assert.deepEqual(manifest, {
+        'cdn-font': { url: 'https://cdn.example.com/fonts/Icons.{ext}' },
+        'cdn-image': { url: 'https://cdn.example.com/img/a.png', fit: 'cover' },
+        'by-class': { file: 'logo.svg', fit: 'contain', classes: ['user-icon', 'panel_avatar'] },
+      });
+      // the standalone page admits the origins the entries name for images and fonts, nothing else does
+      const csp = (await fetch(`${base}/`)).headers.get('content-security-policy');
+      assert.match(csp, /font-src 'self' data: https:\/\/cdn\.example\.com;/);
+      assert.match(csp, /img-src 'self' data: blob: https:\/\/cdn\.example\.com;/);
+      assert.doesNotMatch((await fetch(`${base}/player.js`)).headers.get('content-security-policy') || '', /cdn\.example\.com/);
+    });
+  });
 });

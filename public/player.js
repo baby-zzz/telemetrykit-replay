@@ -341,6 +341,17 @@
     for (const c of node.childNodes || []) m = Math.max(m, maxNodeId(c));
     return m;
   };
+  // elements that cannot hold the icon's <svg> child (a blocked <img>): the icon as a data: URI background instead
+  const VOID_TAGS = new Set(['img', 'input', 'video', 'audio', 'canvas', 'embed', 'object', 'iframe', 'picture']);
+  const iconDataUri = (iconKey, color) => {
+    const shapes = ICONS[iconKey];
+    if (!shapes) return null;
+    const stroke = /^#|^rgb/i.test(color || '') ? color : '#9aa0a6';
+    const esc = v => String(v).replace(/[&"<>]/g, ch => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[ch]);
+    const body = shapes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).map(([k, v]) => `${k}="${esc(v)}"`).join(' ')}/>`).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${esc(stroke)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  };
   const makeIconSvgNode = (iconKey, nextId, style) => {
     const shapes = ICONS[iconKey];
     if (!shapes) return null;
@@ -432,10 +443,12 @@
     return (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) / 255 < 0.5 ? 'dark' : 'light';
   };
 
-  const resolveAsset = (a, assetMap) => {
+  // the entry keys an element names, then the entries matching a blocked element's classes (ReplayAssets.candidateKeys)
+  const candidateKeys = (a, assetMap, match) =>
+    window.ReplayAssets?.candidateKeys ? window.ReplayAssets.candidateKeys(a, assetMap, match) : [a['data-tk-asset'], a['data-tk-id']].filter(Boolean);
+  const resolveAsset = (a, assetMap, match = { blocked: false, classes: [], parentClasses: [] }) => {
     if (!assetMap || typeof assetMap !== 'object') return null;
-    for (const attr of ['data-tk-asset', 'data-tk-id']) {
-      const key = a[attr];
+    for (const key of candidateKeys(a, assetMap, match)) {
       if (!key || !Object.prototype.hasOwnProperty.call(assetMap, key)) continue;
       const base = assetMap[key];
       if (!base || typeof base !== 'object') continue;
@@ -444,6 +457,10 @@
       const resolved = {};
       if (typeof entry.file === 'string' && ASSET_FILE_RE.test(entry.file) && !entry.file.includes('..') && !entry.file.startsWith('.')) {
         resolved.file = entry.file;
+        resolved.fit = ASSET_FITS.has(entry.fit) ? entry.fit : 'contain';
+      } else if (window.ReplayAssets?.validAssetUrl(entry.url) && !entry.url.includes('{ext}')) {
+        // a CDN image instead of a file on the replay server
+        resolved.src = entry.url;
         resolved.fit = ASSET_FITS.has(entry.fit) ? entry.fit : 'contain';
       }
       if (typeof entry.icon === 'string' && Object.prototype.hasOwnProperty.call(ICONS, entry.icon)) {
@@ -460,7 +477,7 @@
 
   // nodes whose id names a loading indicator (sign-in-shield-spinner, upload-progress, ...) render as a spinner, not a box
   const SPINNER_ID_RE = /(?:^|[-_])(?:spinner|progress|loading)(?:$|[-_])/i;
-  const markBlocked = (node, assetMap, nextId) => {
+  const markBlocked = (node, assetMap, nextId, parentClasses = []) => {
     if (!node) return;
     if (node.type === 2 && node.tagName === 'style' && Array.isArray(node.childNodes)) {
       for (const c of node.childNodes) {
@@ -473,7 +490,7 @@
     if (a) {
       const classes = classList(a);
       const isBlocked = Boolean(a.rr_width) || classes.includes('tk-blocked');
-      const asset = resolveAsset(a, assetMap);
+      const asset = resolveAsset(a, assetMap, { blocked: isBlocked, classes, parentClasses });
       const directIcon = typeof a['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, a['data-tk-icon']) ? a['data-tk-icon'] : null;
       const autoSpinner = !asset && !directIcon && typeof a['data-tk-id'] === 'string' && SPINNER_ID_RE.test(a['data-tk-id']);
       const iconKey = directIcon || asset?.icon || (autoSpinner ? 'spinner' : null);
@@ -489,8 +506,8 @@
         if (styleExtra) a.style = `${a.style || ''};${styleExtra}`;
       }
 
-      if (asset?.file) {
-        let extra = `background: url('${ASSET_BASE}${asset.file}') center / ${asset.fit} no-repeat !important; border: none !important; outline: none !important;`;
+      if (asset?.file || asset?.src) {
+        let extra = `background: url('${asset.file ? ASSET_BASE + asset.file : asset.src}') center / ${asset.fit} no-repeat !important; border: none !important; outline: none !important;`;
         if (classes.includes('tk-id')) a.class = classes.filter(c => c !== 'tk-id').join(' ');
         if (a.rr_width && (parseFloat(a.rr_width) === 0 || parseFloat(a.rr_height) === 0)) {
           delete a.rr_width;
@@ -498,6 +515,8 @@
           extra += 'display: block !important; width: 100% !important; min-height: 160px !important;';
         }
         a.style = `${a.style || ''};${extra}`;
+      } else if (iconKey && VOID_TAGS.has(String(node.tagName).toLowerCase()) && iconDataUri(iconKey, asset?.color)) {
+        a.style = `${a.style || ''};background: url("${iconDataUri(iconKey, asset?.color)}") center / 100% 100% no-repeat !important; border: none !important; outline: none !important;`;
       } else if (iconKey) {
         const childTarget = findChildIconTarget(node);
         if (childTarget) {
@@ -544,12 +563,24 @@
         a.style = `${a.style || ''};${extra}`;
       }
     }
-    (node.childNodes || []).forEach(child => markBlocked(child, assetMap, nextId));
+    const ownClasses = node.type === 2 && node.attributes ? classList(node.attributes) : [];
+    (node.childNodes || []).forEach(child => markBlocked(child, assetMap, nextId, ownClasses));
     delete node._tkHandled;
+  };
+  // the recording's own CSS (inlined stylesheets, <style> text): unloadable url(...) to the CDN of an asset entry
+  const rewriteNodeCss = (node, assetMap) => {
+    const rewrite = window.ReplayAssets?.rewriteCssUrls;
+    if (!rewrite || !node) return;
+    const a = node.attributes;
+    if (a && typeof a._cssText === 'string') a._cssText = rewrite(a._cssText, assetMap);
+    if (node.isStyle && typeof node.textContent === 'string') node.textContent = rewrite(node.textContent, assetMap);
+    (node.childNodes || []).forEach(child => rewriteNodeCss(child, assetMap));
   };
   const markBlockedEvents = (events, assetMap) => {
     let seq = 1;
     for (const e of events) {
+      if (e.type === 2 && e.data?.node) rewriteNodeCss(e.data.node, assetMap);
+      else if (e.type === 3 && e.data?.source === 0) for (const add of e.data.adds || []) rewriteNodeCss(add.node, assetMap);
       if (e.type === 2 && e.data?.node) {
         snapshotTheme = detectTheme(e.data.node);
         seq = Math.max(seq, maxNodeId(e.data.node) + 1);

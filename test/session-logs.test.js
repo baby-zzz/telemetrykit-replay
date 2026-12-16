@@ -170,3 +170,43 @@ test('Loki data source, log selector and Grafana sub path come from the plugin s
   assert.equal(panes.a.datasource, 'abc');
   assert.equal(panes.a.queries[0].expr, '{job="faro"} | logfmt | session_id="JKy1Vcajv5"');
 });
+
+test('ReplayAssets.rewriteCssUrls points unloadable CSS resources at an entry\'s CDN url', () => {
+  const { rewriteCssUrls, cssResourceKey } = globalThis.ReplayAssets;
+  const assets = { 'Icons-Regular': { url: 'https://cdn.example.com/icons@5.0.5/fonts/Icons-Regular.{ext}' } };
+  const css =
+    "@font-face{src:url(app://bundle/assets/Icons-Regular-Db9RwDq_.woff2) format('woff2'),url('app://bundle/assets/Icons-Regular-BKU1YPqI.ttf')}";
+  assert.equal(
+    rewriteCssUrls(css, assets),
+    "@font-face{src:url('https://cdn.example.com/icons@5.0.5/fonts/Icons-Regular.woff2') format('woff2'),url('https://cdn.example.com/icons@5.0.5/fonts/Icons-Regular.ttf')}",
+  );
+  // loadable URLs, unknown names and unsafe entry urls stay as recorded
+  const keep = "a{background:url(https://example.com/x.png)} b{background:url(data:image/png;base64,AA)} c{src:url(app://x/Other-abcdefgh.woff2)}";
+  assert.equal(rewriteCssUrls(keep, assets), keep);
+  const bad = { 'Icons-Regular': { url: "https://x/a');b:url('" } };
+  assert.equal(rewriteCssUrls(css, bad), css);
+  assert.equal(rewriteCssUrls(css, null), css);
+  assert.deepEqual(cssResourceKey('app://bundle/assets/Icons-Regular-DocpuGSF.woff?v=1'), { key: 'Icons-Regular', ext: 'woff' });
+  assert.equal(cssResourceKey('https://cdn/x.woff2'), null);
+  assert.equal(cssResourceKey('relative/x.woff2'), null);
+});
+
+test('ReplayAssets.candidateKeys: named keys first, class matches only for blocked elements', () => {
+  const { candidateKeys } = globalThis.ReplayAssets;
+  const assets = {
+    'app-logo': { file: 'logo.svg', classes: ['sidebar-logo'] },
+    'user-avatar': { icon: 'profile', classes: ['avatar', 'panel-avatar'] },
+    'no-classes': { file: 'x.svg' },
+    broken: null,
+  };
+  const attrs = { 'data-tk-asset': 'camera-thumbnail', 'data-tk-id': 'monitor-1' };
+  assert.deepEqual(candidateKeys(attrs, assets), ['camera-thumbnail', 'monitor-1']);
+  // a blocked element: its own classes and its parent's, after the keys it names
+  assert.deepEqual(candidateKeys(attrs, assets, { blocked: true, classes: ['avatar'], parentClasses: [] }), ['camera-thumbnail', 'monitor-1', 'user-avatar']);
+  assert.deepEqual(candidateKeys({}, assets, { blocked: true, classes: [], parentClasses: ['sidebar-logo'] }), ['app-logo']);
+  // not blocked: classes never match (a visible element keeps its own look)
+  assert.deepEqual(candidateKeys({}, assets, { blocked: false, classes: ['avatar'], parentClasses: [] }), []);
+  // a key named and matched by class is tried once
+  assert.deepEqual(candidateKeys({ 'data-tk-asset': 'app-logo' }, assets, { blocked: true, classes: ['sidebar-logo'], parentClasses: [] }), ['app-logo']);
+  assert.deepEqual(candidateKeys({ 'data-tk-asset': 7 }, null, { blocked: true, classes: ['avatar'] }), []);
+});

@@ -1,5 +1,6 @@
 // Pure logic of the session logs panel (Faro logs of a session, read from Loki through Grafana's data source proxy).
-// Runs in the browser as a classic script (window.SessionLogs) and in node tests (globalThis.SessionLogs).
+// Runs in the browser as a classic script (window.SessionLogs) and in node tests (globalThis.SessionLogs). It also holds
+// the player's pure asset logic (window.ReplayAssets), since the Grafana plugin loads only this script beside player.js.
 (function (root) {
   const SESSION_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
   const MAX_LINES = 5000;
@@ -283,4 +284,58 @@
   }
 
   root.SessionLogs = { parseLogfmt, parseFaroTimestamp, toEntries, currentIndex, buildLokiUrl, buildQuery, exploreUrl, lokiUidOf, logSelectorOf, grafanaBaseOf, DEFAULT_LOKI_UID, DEFAULT_LOG_SELECTOR, validSessionId, formatOffset, typeValue, toDetail, detailTokens, DETAIL_PREFIXES, MAX_LINES, PAD_MS };
+
+  // ---- Brand asset matching and CDN assets for the recording's own CSS (window.ReplayAssets) ----
+  // An asset entry may give an https "url" (a CDN) instead of a file. The recording's CSS can name resources a browser
+  // cannot load (an Electron window's custom scheme: url(app://bundle/assets/Icons-Regular-Db9RwDq_.woff2)); such a URL
+  // is looked up by its file name without the build hash ("Icons-Regular") and, when an entry with a "url" has that key,
+  // replaced by it, "{ext}" standing for the recorded file's extension.
+  const ASSET_URL_RE = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/[A-Za-z0-9._~%/@+{}-]*$/;
+  const LOADABLE_SCHEME_RE = /^(?:https?|data|blob):/i;
+  const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+  const CSS_URL_RE = /url\(\s*(['"]?)([^'")\s]+)\1\s*\)/g;
+  const BUILD_HASH_RE = /-[A-Za-z0-9_-]{8}$/;
+
+  const validAssetUrl = url => typeof url === 'string' && url.length <= 512 && ASSET_URL_RE.test(url);
+
+  /** The asset key of an unloadable resource URL (file name, no extension, no build hash), or null. */
+  function cssResourceKey(url) {
+    if (typeof url !== 'string' || !SCHEME_RE.test(url) || LOADABLE_SCHEME_RE.test(url)) return null;
+    const name = url.split(/[?#]/)[0].split('/').pop() || '';
+    const dot = name.lastIndexOf('.');
+    if (dot <= 0) return null;
+    const ext = name.slice(dot + 1);
+    if (!/^[A-Za-z0-9]{1,8}$/.test(ext)) return null;
+    return { key: name.slice(0, dot).replace(BUILD_HASH_RE, ''), ext };
+  }
+
+  /** cssText with every unloadable url(...) that an asset entry's "url" covers pointed at that URL. */
+  function rewriteCssUrls(cssText, assetMap) {
+    if (typeof cssText !== 'string' || !cssText.includes('url(') || !assetMap || typeof assetMap !== 'object') return cssText;
+    return cssText.replace(CSS_URL_RE, (whole, _q, url) => {
+      const res = cssResourceKey(url);
+      if (!res || !Object.prototype.hasOwnProperty.call(assetMap, res.key)) return whole;
+      const target = assetMap[res.key]?.url;
+      if (!validAssetUrl(target)) return whole;
+      return `url('${target.replaceAll('{ext}', res.ext)}')`;
+    });
+  }
+
+  /**
+   * The asset keys an element's attributes name (data-tk-asset, then data-tk-id) and, for a blocked element only, the
+   * keys of the entries whose "classes" list one of the element's own or its parent's CSS classes (recordings made
+   * before the app tagged its images). Entries are tried in this order.
+   */
+  function candidateKeys(attrs, assetMap, { blocked = false, classes = [], parentClasses = [] } = {}) {
+    const keys = ['data-tk-asset', 'data-tk-id'].map(attr => attrs?.[attr]).filter(k => typeof k === 'string' && k);
+    if (blocked && assetMap && typeof assetMap === 'object') {
+      const own = new Set([...classes, ...parentClasses]);
+      for (const [key, entry] of Object.entries(assetMap)) {
+        if (Array.isArray(entry?.classes) && entry.classes.some(c => own.has(c)) && !keys.includes(key)) keys.push(key);
+      }
+    }
+    return keys;
+  }
+
+  root.ReplayAssets = { rewriteCssUrls, cssResourceKey, validAssetUrl, candidateKeys, ASSET_URL_RE };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
