@@ -59,3 +59,54 @@ test('isPanel: a tall narrow card is a drawer', () => {
   assert.equal(WF.isPanel(null), false);
   assert.match(WF.wireframeCss('dark'), /\.tk-panel\{background:#1f0a2a/);
 });
+
+test('parseColor, luminance and inlineProp', () => {
+  assert.deepEqual(WF.parseColor('#2e063d'), { r: 46, g: 6, b: 61, a: 1 });
+  assert.deepEqual(WF.parseColor('rgba(0,0,0,0.65)'), { r: 0, g: 0, b: 0, a: 0.65 });
+  assert.equal(WF.parseColor('red'), null);
+  assert.ok(WF.luminance(WF.parseColor('#ffffff')) > 0.99);
+  assert.equal(WF.inlineProp('left:0px;background-color:#fff;color:#111 !important', 'background'), '#fff');
+  assert.equal(WF.inlineProp('background:#2e063d;color:#fff', 'color'), '#fff');
+  assert.equal(WF.inlineProp('background:#2e063d', 'color'), null);
+  assert.equal(WF.inlineProp(undefined, 'color'), null);
+});
+
+test('iconColor: the recorded colour, else contrast with the button background', () => {
+  assert.equal(WF.iconColor('background:#2e063d;color:#f0f0f0'), '#f0f0f0');
+  assert.equal(WF.iconColor('width:56px;background:#2e063d;'), '#ffffff');
+  assert.equal(WF.iconColor('width:56px;background:#fffbb9;'), '#1a0422');
+  assert.equal(WF.iconColor('width:56px;background:rgba(0,0,0,0.1);'), null);
+  assert.equal(WF.iconColor('width:56px;'), null);
+});
+
+test('isFullScreen: a dismiss target covers the screen, a FAB does not', () => {
+  assert.equal(WF.isFullScreen({ left: 0, top: 0, width: 411.4, height: 914.3 }), true);
+  assert.equal(WF.isFullScreen({ left: 339, top: 738, width: 56, height: 56 }), false);
+  assert.equal(WF.isFullScreen(null), false);
+  const css = WF.wireframeCss('light');
+  assert.match(css, /\.tk-button\.tk-scrim\{background:transparent/);
+  assert.match(css, /\.tk-button\.tk-text-btn\{background:transparent/);
+});
+
+test('headerBand: an app bar the recording does not carry', () => {
+  const kids = [
+    { kind: 'scroll', box: { left: 0, top: 88, width: 411, height: 722 }, color: null },
+    { kind: 'text', box: { left: 16, top: 42, width: 76, height: 28 }, color: '#ffffff' },
+  ];
+  assert.deepEqual(WF.headerBand('#fdf8ff', '#2e063d', kids), { height: 88, color: '#2e063d' });
+  // dark page, light ancestor, a dark title or no scroll area: nothing to draw
+  assert.equal(WF.headerBand('#1a0422', '#2e063d', kids), null);
+  assert.equal(WF.headerBand('#fdf8ff', '#f0f0f0', kids), null);
+  assert.equal(WF.headerBand('#fdf8ff', '#2e063d', [kids[0], { ...kids[1], color: '#1a0422' }]), null);
+  assert.equal(WF.headerBand('#fdf8ff', '#2e063d', [kids[1]]), null);
+  assert.equal(WF.headerBand('rgba(0,0,0,.5)', '#2e063d', kids), null);
+});
+
+test('isTextButton: a button with no captured background and no filled style', () => {
+  assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-button', 'tk-btn-light'], style: 'left:1px;' }), true);
+  assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-button'], style: 'left:1px;' }), true);
+  assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-button'], style: 'background:#2e063d;' }), false);
+  assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-button', 'tk-btn-primary'], style: '' }), false);
+  assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-button'], style: '', hasIcon: true }), false);
+  assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-row'], style: '' }), false);
+});

@@ -379,6 +379,10 @@
       `.tk-node.tk-button{background:${t.tonal};border:none;box-shadow:none;}`,
       '.tk-node.tk-button.tk-btn-light{background:#fffbb9;color:#1a0422;border:none;border-radius:999px;box-shadow:none;}',
       '.tk-node.tk-button.tk-disabled{opacity:1;}',
+      // a dismiss target (a full-screen button): never a tonal pill; an inline rgba background stays as the dimming scrim
+      '.tk-node.tk-button.tk-scrim{background:transparent;border:none;box-shadow:none;border-radius:0;}',
+      // a button the app draws as plain text: no captured background, no filled style
+      '.tk-node.tk-button.tk-text-btn{background:transparent;border:none;box-shadow:none;}',
       `.tk-node.tk-button.tk-disabled{background:${t.tonal};}`,
       '.tk-node.tk-button.tk-btn-light.tk-disabled{background:rgba(255,251,185,.38);border:none;}',
       '.tk-node.tk-button.tk-btn-light.tk-disabled>.tk-text{opacity:.6;}',
@@ -446,7 +450,79 @@
     return Math.max(14, Math.round(text.left - row.left - 24));
   }
 
-  root.ReplayWireframe = { wireframeCss, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre };
+  /** A colour string (#rgb, #rrggbb, #rrggbbaa, rgb[a]()) as { r, g, b, a }, or null. */
+  function parseColor(s) {
+    if (typeof s !== 'string') return null;
+    s = s.trim();
+    let m = /^#([0-9a-f]{3,8})$/i.exec(s);
+    if (m) {
+      let h = m[1];
+      if (h.length === 3 || h.length === 4) h = [...h].map(c => c + c).join('');
+      if (h.length !== 6 && h.length !== 8) return null;
+      return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1 };
+    }
+    m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(s);
+    return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+  }
+
+  /** Relative brightness 0..1 of a parsed colour. */
+  const luminance = c => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
+
+  /** The value of one inline style property (`color`, `background`) as written, or null. `background` also reads `background-color`. */
+  function inlineProp(style, prop) {
+    if (typeof style !== 'string') return null;
+    const names = prop === 'background' ? '(?:background-color|background)' : prop;
+    const m = new RegExp(`(?:^|;)\\s*${names}\\s*:\\s*([^;!]+)`, 'i').exec(style);
+    return m ? m[1].trim() : null;
+  }
+
+  /**
+   * The colour for an icon drawn in a button: the node's own inline `color` when it records one, else white-ish on a dark
+   * background and dark on a light one (an opaque-enough inline background), else null (the caller keeps inheriting).
+   */
+  function iconColor(style) {
+    const own = parseColor(inlineProp(style, 'color'));
+    if (own && own.a > 0.5) return inlineProp(style, 'color');
+    const bg = parseColor(inlineProp(style, 'background'));
+    if (!bg || bg.a < 0.5) return null;
+    return luminance(bg) < 0.55 ? '#ffffff' : '#1a0422';
+  }
+
+  /** A box that covers (nearly) the whole screen: a dismiss target or scrim, never a button with a centred icon. */
+  function isFullScreen(box) {
+    return Boolean(box) && box.width >= 300 && box.height >= 500;
+  }
+
+  /**
+   * A light-on-dark app bar the recording does not carry: a full-screen page container with a light opaque background
+   * inside a dark ancestor background, whose scroll area starts below a band that holds light text or buttons. Returns
+   * `{ height, color }` (the band's height in px and the ancestor's colour string) or null.
+   * `children` are `{ box, color, kind }` for the container's direct children (`kind`: scroll | text | button | other).
+   */
+  function headerBand(pageBg, ancestorBg, children) {
+    const page = parseColor(pageBg);
+    const behind = parseColor(ancestorBg);
+    if (!page || !behind || page.a < 0.95 || behind.a < 0.95) return null;
+    if (luminance(page) < 0.6 || luminance(behind) > 0.35) return null;
+    const scroll = children.filter(c => c.kind === 'scroll' && c.box && c.box.top >= 48 && c.box.top <= 160).sort((a, b) => a.box.top - b.box.top)[0];
+    if (!scroll) return null;
+    const height = Math.round(scroll.box.top);
+    const light = children.some(c => {
+      if (!c.box || c.kind === 'scroll' || c.box.top + c.box.height > height + 4) return false;
+      const col = parseColor(c.color);
+      return Boolean(col) && col.a > 0.5 && luminance(col) > 0.85;
+    });
+    return light ? { height, color: ancestorBg.trim() } : null;
+  }
+
+  /** A button the app draws as plain text: no icon, no inline background and no filled `tk-btn-` style except the light one. */
+  function isTextButton({ classes = [], style, hasIcon = false }) {
+    if (!classes.includes('tk-button') || hasIcon) return false;
+    if (parseColor(inlineProp(style, 'background')) && parseColor(inlineProp(style, 'background')).a > 0.05) return false;
+    return !classes.some(c => c.startsWith('tk-btn-') && c !== 'tk-btn-light');
+  }
+
+  root.ReplayWireframe = { wireframeCss, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, iconColor, isFullScreen, headerBand, isTextButton };
 
   root.ReplayAssets = { rewriteCssUrls, cssResourceKey, validAssetUrl, candidateKeys, ASSET_URL_RE };
 

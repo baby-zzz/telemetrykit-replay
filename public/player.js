@@ -408,6 +408,29 @@
     ],
   };
 
+  // settings and profile-panel glyphs (24x24 line icons)
+  Object.assign(ICONS, {
+    help: [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.9' }], ['path', { d: 'M12 16.6h.01' }]],
+    document: [
+      ['path', { d: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z' }],
+      ['path', { d: 'M14 3v5h5' }], ['path', { d: 'M9 13h6' }], ['path', { d: 'M9 17h6' }],
+    ],
+    bug: [
+      ['rect', { x: '8', y: '8', width: '8', height: '12', rx: '4' }],
+      ['path', { d: 'M9 6.5a3 3 0 0 1 6 0' }], ['path', { d: 'M8 12H4' }], ['path', { d: 'M16 12h4' }], ['path', { d: 'M8.5 16.5L5 18' }], ['path', { d: 'M15.5 16.5L19 18' }],
+      ['path', { d: 'M8.5 9L5.5 7' }], ['path', { d: 'M15.5 9l3-2' }], ['path', { d: 'M12 11v9' }],
+    ],
+    globe: [
+      ['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M3 12h18' }],
+      ['path', { d: 'M12 3a14 14 0 0 1 0 18' }], ['path', { d: 'M12 3a14 14 0 0 0 0 18' }],
+    ],
+    shield: [['path', { d: 'M12 3l7 3v5.5c0 4.4-3 7.7-7 9.5-4-1.8-7-5.1-7-9.5V6z' }], ['path', { d: 'M9 12l2.2 2.2L15.5 10' }]],
+    person: [['circle', { cx: '12', cy: '8', r: '4' }], ['path', { d: 'M4.5 20.5c0-4 3.4-6.5 7.5-6.5s7.5 2.5 7.5 6.5' }]],
+    speaker: [
+      ['rect', { x: '6', y: '3', width: '12', height: '18', rx: '2' }],
+      ['circle', { cx: '12', cy: '14.5', r: '3' }], ['path', { d: 'M12 7h.01' }],
+    ],
+  });
   ICONS['camera-photo'] = ICONS['photo-camera'];
   ICONS.phone = ICONS.smartphone;
   ICONS['add-circle'] = [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 8v8' }], ['path', { d: 'M8 12h8' }]];
@@ -507,10 +530,12 @@
           return;
         }
         // only the app's own wireframe nodes: the encoder's <body> carries a neutral canvas colour, not the app's
-        if (!bg && typeof a.style === 'string' && classList(a).includes('tk-node')) {
+        if (typeof a.style === 'string' && classList(a).includes('tk-node')) {
           const m = /(?:^|;)\s*background(?:-color)?\s*:\s*([^;!]+)/i.exec(a.style);
           const c = m && parseColor(m[1].trim());
-          if (c && c.a > 0.5) bg = c;
+          // the first node's background, then a full-screen opaque container inside it replaces it: the page, not the app bar's colour behind it
+          if (c && c.a > 0.5 && !bg) bg = c;
+          else if (c && c.a >= 0.95 && bg && window.ReplayWireframe.isFullScreen(window.ReplayWireframe.fixedBox(a.style))) bg = c;
         }
       }
       for (const c of n.childNodes || []) walk(c, depth + 1);
@@ -555,7 +580,7 @@
 
   // nodes whose id names a loading indicator (sign-in-shield-spinner, upload-progress, ...) render as a spinner, not a box
   const SPINNER_ID_RE = /(?:^|[-_])(?:spinner|progress|loading)(?:$|[-_])/i;
-  const markBlocked = (node, assetMap, nextId, parentClasses = []) => {
+  const markBlocked = (node, assetMap, nextId, parentClasses = [], inheritedBg = null) => {
     if (!node) return;
     if (node.type === 2 && node.tagName === 'style' && Array.isArray(node.childNodes)) {
       for (const c of node.childNodes) {
@@ -589,9 +614,34 @@
         }
       }
       const asset = resolveAsset(a, assetMap, { blocked: isBlocked, classes, parentClasses });
-      const directIcon = typeof a['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, a['data-tk-icon']) ? a['data-tk-icon'] : null;
+      const WF = window.ReplayWireframe;
+      // a full-screen button is a dismiss target (a drawer's scrim), not a button with an icon: transparent, or the scrim colour it carries
+      const scrim = !asset && classes.includes('tk-button') && WF.isFullScreen(WF.fixedBox(a.style));
+      if (scrim) a.class = [...classes, 'tk-scrim'].join(' ');
+      // a light page below a dark app bar the recording does not carry: draw the band the light title and buttons sit on
+      if (classes.includes('tk-container') && inheritedBg) {
+        const box = WF.fixedBox(a.style);
+        const pageBg = WF.inlineProp(a.style, 'background');
+        if (WF.isFullScreen(box) && pageBg) {
+          const kinds = (node.childNodes || []).filter(c => c.type === 2 && c.attributes).map(c => {
+            const cc = classList(c.attributes);
+            return { box: WF.fixedBox(c.attributes.style), color: WF.inlineProp(c.attributes.style, 'color'), kind: cc.includes('tk-scroll') ? 'scroll' : cc.includes('tk-text') ? 'text' : cc.includes('tk-button') ? 'button' : 'other' };
+          });
+          const band = WF.headerBand(pageBg, inheritedBg, kinds);
+          if (band) a.style = `${a.style};background: linear-gradient(to bottom, ${band.color} ${band.height}px, ${pageBg} ${band.height}px) !important;`;
+        }
+      }
+      const directIcon = !scrim && typeof a['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, a['data-tk-icon']) ? a['data-tk-icon'] : null;
       const autoSpinner = !asset && !directIcon && typeof a['data-tk-id'] === 'string' && SPINNER_ID_RE.test(a['data-tk-id']);
-      const iconKey = directIcon || asset?.icon || (autoSpinner ? 'spinner' : null);
+      // a button that already holds an icon node of its own (data-tk-icon): that node draws it, the button only colours it
+      const iconChild = !directIcon && classes.includes('tk-button') ? (node.childNodes || []).find(c => c.type === 2 && c.attributes && typeof c.attributes['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, c.attributes['data-tk-icon'])) : null;
+      const iconKey = iconChild ? null : directIcon || asset?.icon || (autoSpinner ? 'spinner' : null);
+      if (!asset && WF.isTextButton({ classes, style: a.style, hasIcon: Boolean(iconKey) })) a.class = [...classList(a), 'tk-text-btn'].join(' ');
+      // an icon in a button keeps the colour the node records, else contrasts with the button's own background
+      const autoIconColor = !asset?.color && (iconKey || iconChild) && iconKey !== 'spinner' ? WF.iconColor(a.style) : null;
+      if (iconChild && autoIconColor) a.style = `${a.style || ''};color: ${autoIconColor} !important;`;
+      // an icon node inside a button takes the button's colour, not the stylesheet's faint default
+      if (directIcon && !asset?.color && parentClasses.includes('tk-button')) a.style = `${a.style || ''};color: inherit !important;`;
       if (autoSpinner) a.style = `${a.style || ''};background: transparent !important; border: none !important; color: #9aa0a6 !important;`;
       if (iconKey === 'spinner') a.style = `${a.style || ''};box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important;`;
 
@@ -624,7 +674,7 @@
           if (cClasses.includes('tk-icon') && !cClasses.includes('tk-has-icon')) ca.class = [...cClasses, 'tk-has-icon'].join(' ');
           delete ca.rr_width;
           delete ca.rr_height;
-          ca.style = `${ca.style || ''};background: transparent !important; border: none !important; outline: none !important; display: flex !important; align-items: center !important; justify-content: center !important;${asset?.color ? ` color: ${asset.color} !important;` : ''}`;
+          ca.style = `${ca.style || ''};background: transparent !important; border: none !important; outline: none !important; display: flex !important; align-items: center !important; justify-content: center !important;${asset?.color ? ` color: ${asset.color} !important;` : autoIconColor ? ` color: ${autoIconColor} !important;` : ''}`;
           const svg = makeIconSvgNode(iconKey, nextId, 'width: 100%; height: 100%; display: block; pointer-events: none;');
           if (svg) childTarget.childNodes = [...(childTarget.childNodes || []), svg];
           if (classes.includes('tk-id') && !classes.includes('tk-tab') && !hasTextChild(node)) {
@@ -651,7 +701,8 @@
             : isTabWithText
             ? `position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: 24px; height: 24px; display: block; pointer-events: none;${tabColor ? ` color: ${tabColor};` : ''}`
             : 'width: 22px; height: 22px; max-width: 72%; max-height: 72%; display: block; flex-shrink: 0; pointer-events: none;';
-          const svg = makeIconSvgNode(iconKey, nextId, svgStyle);
+          const svgColor = autoIconColor && !isTabWithText ? ` color: ${autoIconColor};` : '';
+          const svg = makeIconSvgNode(iconKey, nextId, svgStyle + svgColor);
           if (svg) node.childNodes = [...(node.childNodes || []), svg];
           if (classes.includes('tk-id') && !classes.includes('tk-tab') && !hasTextChild(node)) {
             a.class = classList(a).filter(c => c !== 'tk-id').join(' ');
@@ -669,7 +720,10 @@
       }
     }
     const ownClasses = node.type === 2 && node.attributes ? classList(node.attributes) : [];
-    (node.childNodes || []).forEach(child => markBlocked(child, assetMap, nextId, ownClasses));
+    const ownBg = a ? window.ReplayWireframe.inlineProp(a.style, 'background') : null;
+    const ownBgColor = ownBg && window.ReplayWireframe.parseColor(ownBg);
+    const childBg = ownBgColor && ownBgColor.a >= 0.95 ? ownBg : inheritedBg;
+    (node.childNodes || []).forEach(child => markBlocked(child, assetMap, nextId, ownClasses, childBg));
     delete node._tkHandled;
   };
   // the recording's own CSS (inlined stylesheets, <style> text): unloadable url(...) to the CDN of an asset entry
