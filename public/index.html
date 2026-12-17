@@ -120,6 +120,26 @@
         border-color: var(--accent);
         color: #fff;
       }
+      button.refresh-now {
+        width: 32px;
+        padding: 0;
+        font-size: 16px;
+        line-height: 1;
+      }
+      button.refresh-now.spinning {
+        animation: tk-spin 0.8s linear infinite;
+      }
+      @keyframes tk-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        button.refresh-now.spinning {
+          animation: none;
+          opacity: 0.6;
+        }
+      }
       button.preset.active {
         border-color: var(--accent);
         color: var(--accent);
@@ -648,6 +668,15 @@
           <button type="button" class="preset" data-preset="24h">24h</button>
           <button type="button" class="preset" data-preset="7d">7d</button>
           <button type="button" class="preset" data-preset="all">All</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="refresh-interval">Refresh</label>
+        <div class="presets">
+          <button type="button" id="refresh-now" class="refresh-now" title="Refresh now" aria-label="Refresh now">&#x21bb;</button>
+          <select id="refresh-interval" name="refresh" title="Auto refresh" aria-label="Auto refresh">
+            <option value="">Off</option>
+          </select>
         </div>
       </div>
       <div class="field">

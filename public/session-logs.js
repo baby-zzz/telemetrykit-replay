@@ -1,6 +1,7 @@
 // Pure logic of the session logs panel (Faro logs of a session, read from Loki through Grafana's data source proxy).
 // Runs in the browser as a classic script (window.SessionLogs) and in node tests (globalThis.SessionLogs). It also holds
-// the player's pure asset logic (window.ReplayAssets), since the Grafana plugin loads only this script beside player.js.
+// the player's pure asset logic (window.ReplayAssets) and the session list's refresh and time logic (window.ReplayTime),
+// since the Grafana plugin loads only this script beside player.js.
 (function (root) {
   const SESSION_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
   const MAX_LINES = 5000;
@@ -338,4 +339,31 @@
   }
 
   root.ReplayAssets = { rewriteCssUrls, cssResourceKey, validAssetUrl, candidateKeys, ASSET_URL_RE };
+
+  // ---- Session list: auto refresh and relative time ranges, as on a Grafana dashboard (window.ReplayTime) ----
+  // ?refresh=<interval> reloads the list every interval (Grafana's picker values); ?from=now-24h is a range relative to
+  // the time of each request, so the list keeps moving with the clock.
+  const REFRESH_INTERVALS = ['5s', '10s', '30s', '1m', '5m', '15m', '30m', '1h', '2h', '1d'];
+  const UNIT_MS = { s: 1000, m: 60000, h: 3600000, d: 86400000, w: 604800000 };
+  const RELATIVE_RE = /^now(?:-(\d{1,4})([mhdw]))?$/;
+
+  /** Milliseconds of a refresh interval from the picker, or 0 (off) for anything else. */
+  function refreshMs(value) {
+    if (!REFRESH_INTERVALS.includes(value)) return 0;
+    return Number(value.slice(0, -1)) * UNIT_MS[value.slice(-1)];
+  }
+
+  /** True for a relative time such as now, now-15m, now-24h, now-7d or now-2w. */
+  const isRelativeTime = value => typeof value === 'string' && RELATIVE_RE.test(value.trim());
+
+  /** An ISO time for the API: a relative time resolved against nowMs, anything else unchanged ('' for empty). */
+  function resolveTime(value, nowMs = Date.now()) {
+    const v = typeof value === 'string' ? value.trim() : '';
+    const m = RELATIVE_RE.exec(v);
+    if (!m) return v;
+    const offset = m[1] ? Number(m[1]) * UNIT_MS[m[2]] : 0;
+    return new Date(nowMs - offset).toISOString();
+  }
+
+  root.ReplayTime = { REFRESH_INTERVALS, refreshMs, isRelativeTime, resolveTime };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -1,6 +1,7 @@
 // Session replay player page (served at /replay/ and inside Grafana at /a/telemetrykit-replay-app).
 // ?session=<Faro session_id> plays one session; ?user=<Faro user_id>, ?from=..., ?to=..., ?platform=..., ?env=...,
-// ?kept=1, ?page=..., ?pageSize=... filter and paginate the session list.
+// ?kept=1, ?page=..., ?pageSize=... filter and paginate the session list; ?refresh=30s reloads it every 30 s and
+// ?from=now-24h is relative to each request, as on a Grafana dashboard (window.ReplayTime in session-logs.js).
 (() => {
   // Host mode: the Grafana app plugin mounts this page's markup in a shadow root of its own page and sets
   // window.TelemetryKitReplayHost first ({ root, apiBase, grafanaBase, search(), navigate(search), onLocation(fn),
@@ -29,6 +30,7 @@
   const PLUGIN_SETTINGS_PATH = '/api/plugins/telemetrykit-replay-app/settings';
   const grafana = { base: host ? host.grafanaBase : window.SessionLogs.grafanaBaseOf(location.pathname), lokiUid: undefined, logSelector: undefined };
   const faroLogsUrl = sid => window.SessionLogs.exploreUrl(sid, grafana);
+  const RT = window.ReplayTime;
 
   const pad2 = n => String(n).padStart(2, '0');
   const parseTimeMs = v => {
@@ -63,12 +65,16 @@
   const userInput = $('filter-user');
   const keptInput = $('filter-kept');
   const resetBtn = $('filter-reset');
+  const refreshSelect = $('refresh-interval');
+  const refreshNowBtn = $('refresh-now');
+  refreshSelect.replaceChildren(el('option', { value: '' }, 'Off'), ...RT.REFRESH_INTERVALS.map(v => el('option', { value: v }, v)));
   const presetBtns = [...filtersForm.querySelectorAll('button[data-preset]')];
 
   function readState() {
     const p = new URLSearchParams(host ? host.search() : location.search);
     const rawPage = Math.trunc(Number(p.get('page')));
     const rawSize = Math.trunc(Number(p.get('pageSize')));
+    const refresh = (p.get('refresh') || '').trim();
     return {
       session: (p.get('session') || p.get('session_id') || '').trim(),
       user: (p.get('user') || p.get('user_id') || '').trim(),
@@ -79,6 +85,7 @@
       kept: p.get('kept') === '1',
       page: Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1,
       pageSize: Number.isFinite(rawSize) && rawSize >= 1 ? Math.min(rawSize, 200) : 25,
+      refresh: RT.refreshMs(refresh) ? refresh : '',
     };
   }
 
@@ -93,6 +100,7 @@
     if (state.kept) q.set('kept', '1');
     if (state.page > 1) q.set('page', String(state.page));
     if (state.pageSize !== 25) q.set('pageSize', String(state.pageSize));
+    if (state.refresh) q.set('refresh', state.refresh);
     const s = q.toString();
     return s ? `?${s}` : './';
   }
@@ -105,8 +113,9 @@
   }
 
   function syncForm(state) {
-    const fromFmt = toLocalInputValue(state.from);
-    const toFmt = toLocalInputValue(state.to);
+    // a relative time shows its current value; left unchanged, Apply keeps it relative (resolveTimeInput)
+    const fromFmt = toLocalInputValue(RT.resolveTime(state.from));
+    const toFmt = toLocalInputValue(RT.resolveTime(state.to));
     fromInput.value = fromFmt;
     fromInput.dataset.formatted = fromFmt;
     fromInput.dataset.raw = state.from;
@@ -116,15 +125,15 @@
     sessionInput.value = state.session;
     userInput.value = state.user;
     keptInput.checked = state.kept;
+    refreshSelect.value = state.refresh;
     setSelectOptions(platformSelect, 'All platforms', [], state.platform);
     setSelectOptions(envSelect, 'All environments', [], state.env);
     updatePresetHighlight(state);
   }
 
   function updatePresetHighlight(state) {
-    const allBtn = presetBtns.find(b => b.dataset.preset === 'all');
-    for (const b of presetBtns) b.classList.remove('active');
-    if (!state.from && !state.to && allBtn) allBtn.classList.add('active');
+    const active = state.to ? null : { '': 'all', 'now-24h': '24h', 'now-7d': '7d' }[state.from];
+    for (const b of presetBtns) b.classList.toggle('active', b.dataset.preset === active);
   }
 
   function setSelectOptions(select, allLabel, items, currentValue) {
@@ -146,6 +155,7 @@
       kept: keptInput.checked,
       page: 1,
       pageSize: prevState.pageSize,
+      refresh: prevState.refresh,
     };
   }
 
@@ -214,10 +224,10 @@
       next.session = '';
       const kind = btn.dataset.preset;
       if (kind === '24h') {
-        next.from = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+        next.from = 'now-24h';
         next.to = '';
       } else if (kind === '7d') {
-        next.from = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+        next.from = 'now-7d';
         next.to = '';
       } else {
         next.from = '';
@@ -228,7 +238,16 @@
   }
 
   resetBtn.addEventListener('click', () => {
-    navigate('./');
+    // like Grafana, the refresh interval stays when the filters are cleared
+    const { refresh } = readState();
+    navigate(refresh ? `?refresh=${refresh}` : './');
+  });
+
+  refreshSelect.addEventListener('change', () => {
+    navigate(buildQuery({ ...readState(), refresh: refreshSelect.value }));
+  });
+  refreshNowBtn.addEventListener('click', () => {
+    if (!readState().session) refreshList(routeSeq);
   });
 
   if (host) host.onLocation(() => route());
@@ -237,6 +256,51 @@
   let activeAbort = null;
   let routeSeq = 0;
   let playerCleanup = null;
+
+  // Auto refresh of the session list: the next reload is planned after each load, never during playback; while the
+  // page is hidden it waits and runs as soon as the page is visible again (Grafana's dashboards do the same).
+  let refreshTimer = null;
+  let refreshWhenVisible = null;
+  let refreshing = false;
+  const stopAutoRefresh = () => {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = null;
+    refreshWhenVisible = null;
+  };
+  function scheduleRefresh(state, seq) {
+    stopAutoRefresh();
+    const ms = RT.refreshMs(state.refresh);
+    if (ms && !state.session && seq === routeSeq) refreshTimer = setTimeout(() => refreshList(seq), ms);
+  }
+  async function refreshList(seq) {
+    refreshTimer = null;
+    if (seq !== routeSeq || refreshing) return;
+    if (document.hidden) {
+      refreshWhenVisible = seq;
+      return;
+    }
+    const state = readState();
+    if (state.session) return;
+    refreshing = true;
+    refreshNowBtn.classList.add('spinning');
+    try {
+      await list(state, seq, activeAbort.signal, { quiet: true });
+    } catch (err) {
+      if (err.name === 'AbortError' || seq !== routeSeq) return;
+      status(`Error: ${err.message}`);
+      scheduleRefresh(state, seq);
+    } finally {
+      refreshing = false;
+      refreshNowBtn.classList.remove('spinning');
+    }
+  }
+  const onVisibility = () => {
+    if (document.hidden || refreshWhenVisible === null) return;
+    const seq = refreshWhenVisible;
+    refreshWhenVisible = null;
+    refreshList(seq);
+  };
+  document.addEventListener('visibilitychange', onVisibility);
 
   async function getJson(url, signal) {
     const res = await fetch(url, { credentials: 'same-origin', signal });
@@ -1289,18 +1353,21 @@
     };
   }
 
-  async function list(state, seq, signal) {
-    filtersForm.hidden = false;
-    syncForm(state);
-    status('Loading…');
+  // quiet: an auto refresh, which leaves the form alone and swaps the table only once the new page has arrived
+  async function list(state, seq, signal, { quiet = false } = {}) {
+    if (!quiet) {
+      filtersForm.hidden = false;
+      syncForm(state);
+      status('Loading…');
+    }
 
     const apiParams = new URLSearchParams({
       page: String(state.page),
       pageSize: String(state.pageSize),
     });
     if (state.user) apiParams.set('user', state.user);
-    if (state.from) apiParams.set('from', state.from);
-    if (state.to) apiParams.set('to', state.to);
+    if (state.from) apiParams.set('from', RT.resolveTime(state.from));
+    if (state.to) apiParams.set('to', RT.resolveTime(state.to));
     if (state.platform) apiParams.set('platform', state.platform);
     if (state.env) apiParams.set('env', state.env);
     if (state.kept) apiParams.set('kept', '1');
@@ -1352,14 +1419,16 @@
       bodyRows = [el('tr', {}, el('td', { colspan: '9', class: 'empty-cell' }, 'No recorded sessions match the current filters.'))];
     }
 
-    $('list').append(
+    $('list').replaceChildren(
       buildPager(state, data),
       el('div', { class: 'table-wrap' }, el('table', {}, el('thead', {}, head), el('tbody', {}, ...bodyRows))),
       buildPager(state, data),
     );
+    scheduleRefresh(state, seq);
   }
 
   function route() {
+    stopAutoRefresh();
     if (activeAbort) activeAbort.abort();
     activeAbort = new AbortController();
     const seq = ++routeSeq;
@@ -1374,6 +1443,8 @@
 
   if (host) {
     host.onDestroy(() => {
+      stopAutoRefresh();
+      document.removeEventListener('visibilitychange', onVisibility);
       if (activeAbort) activeAbort.abort();
       routeSeq += 1;
       clearViews();

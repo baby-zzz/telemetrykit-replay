@@ -210,3 +210,31 @@ test('ReplayAssets.candidateKeys: named keys first, class matches only for block
   assert.deepEqual(candidateKeys({ 'data-tk-asset': 'app-logo' }, assets, { blocked: true, classes: ['sidebar-logo'], parentClasses: [] }), ['app-logo']);
   assert.deepEqual(candidateKeys({ 'data-tk-asset': 7 }, null, { blocked: true, classes: ['avatar'] }), []);
 });
+
+test('ReplayTime: refresh intervals of Grafana\'s picker, anything else is off', () => {
+  const { refreshMs, REFRESH_INTERVALS } = globalThis.ReplayTime;
+  assert.deepEqual(REFRESH_INTERVALS, ['5s', '10s', '30s', '1m', '5m', '15m', '30m', '1h', '2h', '1d']);
+  assert.equal(refreshMs('5s'), 5000);
+  assert.equal(refreshMs('1m'), 60000);
+  assert.equal(refreshMs('2h'), 7200000);
+  assert.equal(refreshMs('1d'), 86400000);
+  // too fast, unknown, malformed or missing: no auto refresh
+  for (const v of ['1s', '7s', '0s', '30', 's', '1w', ' 5s', '', null, undefined, 5]) assert.equal(refreshMs(v), 0, String(v));
+});
+
+test('ReplayTime: relative ranges resolve against the time of each request', () => {
+  const { resolveTime, isRelativeTime } = globalThis.ReplayTime;
+  const now = Date.UTC(2026, 11, 17, 12, 0, 0);
+  assert.equal(resolveTime('now-24h', now), '2026-12-16T12:00:00.000Z');
+  assert.equal(resolveTime('now-7d', now), '2026-12-10T12:00:00.000Z');
+  assert.equal(resolveTime('now-15m', now), '2026-12-17T11:45:00.000Z');
+  assert.equal(resolveTime('now-2w', now), '2026-12-03T12:00:00.000Z');
+  assert.equal(resolveTime('now', now), '2026-12-17T12:00:00.000Z');
+  // absolute times and anything unknown pass through for the server to judge
+  assert.equal(resolveTime('2026-12-01T00:00:00Z', now), '2026-12-01T00:00:00Z');
+  assert.equal(resolveTime('now-5y', now), 'now-5y');
+  assert.equal(resolveTime('', now), '');
+  assert.equal(resolveTime(undefined, now), '');
+  assert.ok(isRelativeTime('now-24h') && isRelativeTime('now'));
+  assert.ok(!isRelativeTime('now+1h') && !isRelativeTime('2026-12-01') && !isRelativeTime(null));
+});
