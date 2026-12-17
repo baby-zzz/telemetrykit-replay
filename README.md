@@ -43,7 +43,7 @@ Requires **Node.js 20+** on the service host and **Grafana 13+** if installing t
 
 <!-- x-release-please-start-version -->
 ```sh
-VERSION=0.6.1
+VERSION=0.6.2
 curl -fsSLO "https://github.com/baby-zzz/telemetrykit-replay/releases/download/v${VERSION}/telemetrykit-replay-v${VERSION}.tar.gz"
 curl -fsSLO "https://github.com/baby-zzz/telemetrykit-replay/releases/download/v${VERSION}/telemetrykit-replay-grafana-plugin-v${VERSION}.zip"
 curl -fsSLO "https://github.com/baby-zzz/telemetrykit-replay/releases/download/v${VERSION}/SHA256SUMS"
