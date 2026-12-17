@@ -1,6 +1,6 @@
 {
   "name": "telemetrykit-replay",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "ISC",
   "type": "module",
   "description": "Self-hosted rrweb v2 session replay ingest, player, and Grafana app plugin for TelemetryKit (Android, iOS, and web)",
