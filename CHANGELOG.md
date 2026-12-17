@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-17
+
+### Fixed
+- scrims, icon contrast, text buttons and the theme of native recordings
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
