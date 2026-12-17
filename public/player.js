@@ -391,12 +391,26 @@
       ['circle', { cx: '12', cy: '12', r: '9', opacity: '0.25' }],
       ['path', { d: 'M21 12a9 9 0 0 0-9-9' }, [['animateTransform', { attributeName: 'transform', type: 'rotate', from: '0 12 12', to: '360 12 12', dur: '0.9s', repeatCount: 'indefinite' }]]],
     ],
+    // Material-style glyphs the native apps name for their tabs and actions (stroke versions of the filled originals)
+    'play-circle': [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M10 8.5l5 3.5-5 3.5z' }]],
+    'photo-camera': [
+      ['path', { d: 'M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z' }],
+      ['circle', { cx: '12', cy: '13.5', r: '3.5' }],
+    ],
+    smartphone: [['rect', { x: '7', y: '2.5', width: '10', height: '19', rx: '2' }], ['path', { d: 'M11 18.5h2' }]],
+    film: [
+      ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }],
+      ['path', { d: 'M7 4v16' }], ['path', { d: 'M17 4v16' }], ['path', { d: 'M3 9h4' }], ['path', { d: 'M3 15h4' }], ['path', { d: 'M17 9h4' }], ['path', { d: 'M17 15h4' }],
+    ],
     sparkles: [
       ['path', { d: 'M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z' }],
       ['path', { d: 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z' }],
     ],
   };
 
+  ICONS['camera-photo'] = ICONS['photo-camera'];
+  ICONS.phone = ICONS.smartphone;
+  ICONS['add-circle'] = [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 8v8' }], ['path', { d: 'M8 12h8' }]];
   const ICON_OVERRIDE_CSS = '.tk-icon.tk-has-icon{background:transparent!important;}.tk-icon.tk-has-icon::before{display:none!important;content:none!important;}';
   const classList = a => (typeof a?.class === 'string' ? a.class.split(/\s+/).filter(Boolean) : []);
   const maxNodeId = node => {
@@ -548,12 +562,32 @@
         if (c.type === 3 && typeof c.textContent === 'string' && !c.textContent.includes('tk-has-icon')) {
           c.textContent += ICON_OVERRIDE_CSS;
         }
+        // a native wireframe recording's stylesheet: Material 3 defaults for rows, switches and buttons (inline styles still win)
+        if (c.type === 3 && typeof c.textContent === 'string' && c.textContent.includes('.tk-node{') && !c.textContent.includes('/*tk-fidelity*/')) {
+          c.textContent += `/*tk-fidelity*/${window.ReplayWireframe.wireframeCss(snapshotTheme)}`;
+        }
       }
     }
     const a = node.type === 2 && node.attributes;
     if (a) {
       const classes = classList(a);
       const isBlocked = Boolean(a.rr_width) || classes.includes('tk-blocked');
+      if (classes.includes('tk-card')) {
+        // a tall, narrow card is a side panel: opaque, so the screen behind it does not show through
+        const cardBox = window.ReplayWireframe.fixedBox(a.style);
+        if (window.ReplayWireframe.isPanel(cardBox)) a.class = [...classes, 'tk-panel'].join(' ');
+      }
+      if (classes.includes('tk-row') && (classes.includes('tk-checkbox') || classes.includes('tk-radio'))) {
+        // an indicator is drawn at the left of a list row; a narrow one is a filter chip and has none
+        const rowBox = window.ReplayWireframe.fixedBox(a.style);
+        if (window.ReplayWireframe.isChipRow(rowBox)) a.class = [...classes, 'tk-chip'].join(' ');
+        else {
+          // the row's content (thumbnail, label) starts at its leftmost child
+          const kids = (node.childNodes || []).filter(c => c.type === 2 && c.attributes).map(c => window.ReplayWireframe.fixedBox(c.attributes.style)).filter(Boolean);
+          const first = kids.length ? kids.reduce((m, b) => (b.left < m.left ? b : m)) : null;
+          a.style = `${a.style || ''};--tk-ind:${window.ReplayWireframe.indicatorCentre(rowBox, first)}px;`;
+        }
+      }
       const asset = resolveAsset(a, assetMap, { blocked: isBlocked, classes, parentClasses });
       const directIcon = typeof a['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, a['data-tk-icon']) ? a['data-tk-icon'] : null;
       const autoSpinner = !asset && !directIcon && typeof a['data-tk-id'] === 'string' && SPINNER_ID_RE.test(a['data-tk-id']);
@@ -605,8 +639,15 @@
           }
           const isTabWithText = classes.includes('tk-tab') && hasTextChild(node);
           const tabColor = isTabWithText && !asset?.color ? findFirstTextColor(node) : null;
+          // a button with a label: the icon sits beside the label, which keeps the position the app drew it at
+          const textChild = classes.includes('tk-button') ? (node.childNodes || []).find(c => c.type === 2 && classList(c.attributes).includes('tk-text')) : null;
+          const placed = textChild ? window.ReplayWireframe.buttonIconStyle(iconKey, window.ReplayWireframe.fixedBox(a.style), window.ReplayWireframe.fixedBox(textChild.attributes.style)) : null;
+          const beside = placed?.style || null;
+          if (placed?.textLeft != null) textChild.attributes.style = `${textChild.attributes.style};left: ${Math.round(window.ReplayWireframe.fixedBox(a.style).left + placed.textLeft)}px !important;`;
           const svgStyle = iconKey === 'spinner'
             ? 'width: 70%; height: 70%; display: block; flex-shrink: 0; pointer-events: none;'
+            : beside
+            ? beside
             : isTabWithText
             ? `position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: 24px; height: 24px; display: block; pointer-events: none;${tabColor ? ` color: ${tabColor};` : ''}`
             : 'width: 22px; height: 22px; max-width: 72%; max-height: 72%; display: block; flex-shrink: 0; pointer-events: none;';

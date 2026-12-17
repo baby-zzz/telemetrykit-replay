@@ -332,6 +332,12 @@ A `url` entry makes every viewer's browser load that address from its host when 
 }
 ```
 
+### Native wireframe defaults
+
+A native (Android, iOS) wireframe recording carries its own generic stylesheet. The player appends Material 3 defaults to it (`ReplayWireframe` in `public/session-logs.js`), in the recording's theme (`data-tk-theme`, else the background): a checkbox or radio row gets its indicator (outlined, filled with a check or dot when `tk-checked` / `tk-selected`), a narrow one is a filter chip with none, switches are M3 switches, `tk-btn-light` buttons are the filled pill (yellow container, dark text; dimmed when `tk-disabled`), other buttons are tonal, and a tall narrow card (a drawer) is opaque. Anything the recording styles inline wins. A button's icon goes beside its label, before it (after it for `chevron-right`), and alone when there is no label. They match only `.tk-*` nodes, so web recordings are unchanged.
+
+The built-in icon set also has `play-circle`, `photo-camera` (alias `camera-photo`), `smartphone` (alias `phone`), `film` and `add-circle`, so the native libraries can name a tab or action accurately.
+
 ## Development & Tests
 
 ```sh

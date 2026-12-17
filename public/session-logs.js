@@ -338,6 +338,116 @@
     return keys;
   }
 
+  // ---- Native wireframe fidelity (window.ReplayWireframe) ----
+  // The wireframe encoder's own stylesheet draws rows, buttons and switches generically. These defaults, appended to that
+  // stylesheet by the player, make a recording look like the Material 3 app it came from: checkbox and radio indicators,
+  // filter chips, filled pill buttons, and M3 switches. They are plain selectors, so any inline style the recording carries
+  // still wins, and they only match `.tk-*` wireframe nodes, never a web (rrweb DOM) recording.
+  const WF_TOKENS = {
+    dark: { out: '#cac4d0', pri: '#d8c9fe', onp: '#2e063d', row: 'rgba(255,255,255,.04)', rowBorder: 'rgba(255,255,255,.10)', rowOn: 'rgba(216,201,254,.10)', rowOnBorder: 'rgba(216,201,254,.32)', panel: '#1f0a2a', track: 'rgba(255,255,255,.06)', thumb: '#938f99', tonal: 'rgba(216,201,254,.14)' },
+    light: { out: '#49454f', pri: '#2e063d', onp: '#ffffff', row: 'rgba(46,6,61,.03)', rowBorder: 'rgba(46,6,61,.14)', rowOn: 'rgba(46,6,61,.08)', rowOnBorder: 'rgba(46,6,61,.40)', panel: '#fbf7ff', track: '#e7e0ec', thumb: '#79747e', tonal: 'rgba(46,6,61,.08)' },
+  };
+  /** CSS appended to a wireframe recording's stylesheet; `theme` is 'dark' or 'light' (anything else: light, like the encoder's defaults). */
+  function wireframeCss(theme) {
+    const t = WF_TOKENS[theme === 'dark' ? 'dark' : 'light'];
+    const rowOn = suffix => ['.tk-checked', '.tk-selected'].map(c => `.tk-node.tk-row${c}:not(.tk-chip)${suffix}`).join(',');
+    const sw = c => `.tk-node.tk-switch:not(.tk-row)${c}`;
+    return [
+      // rows: flat tonal surface instead of the encoder's slate box with a blue selection border
+      `.tk-node.tk-row:not(.tk-chip){background:${t.row};border-color:${t.rowBorder};}`,
+      `${rowOn('')}{background:${t.rowOn};border-color:${t.rowOnBorder};}`,
+      // filter chips (a checkbox/radio row narrower than a list row): 8px radius, tonal when selected
+      `.tk-node.tk-row.tk-chip{border-radius:8px;background:transparent;border:1px solid ${t.rowBorder};}`,
+      `.tk-node.tk-row.tk-chip.tk-checked,.tk-node.tk-row.tk-chip.tk-selected{background:${t.rowOn};border-color:${t.rowOnBorder};}`,
+      // indicator: --tk-ind is the indicator's centre from the row's left edge (the player sets it from the label's position)
+      '.tk-node.tk-checkbox.tk-row:not(.tk-chip)::before,.tk-node.tk-radio.tk-row:not(.tk-chip)::before{content:"";position:absolute;box-sizing:border-box;top:50%;left:calc(var(--tk-ind,14px) - 10px);width:20px;height:20px;margin-top:-10px;}',
+      `.tk-node.tk-checkbox.tk-row:not(.tk-chip)::before{width:18px;height:18px;margin-top:-9px;left:calc(var(--tk-ind,14px) - 9px);border:2px solid ${t.out};border-radius:2px;}`,
+      `.tk-node.tk-radio.tk-row:not(.tk-chip)::before{border:2px solid ${t.out};border-radius:50%;}`,
+      `${rowOn('::before')}{border-color:${t.pri};}`,
+      `.tk-node.tk-checkbox.tk-checked.tk-row:not(.tk-chip)::before,.tk-node.tk-checkbox.tk-selected.tk-row:not(.tk-chip)::before{background:${t.pri};}`,
+      `.tk-node.tk-checkbox.tk-row:not(.tk-chip)::after,.tk-node.tk-radio.tk-row:not(.tk-chip)::after{content:"";position:absolute;display:none;box-sizing:border-box;}`,
+      `.tk-node.tk-checkbox.tk-row:not(.tk-chip)::after{top:50%;left:calc(var(--tk-ind,14px) - 3px);width:6px;height:11px;margin-top:-7px;border:solid ${t.onp};border-width:0 2px 2px 0;transform:rotate(45deg);}`,
+      `.tk-node.tk-radio.tk-row:not(.tk-chip)::after{top:50%;left:calc(var(--tk-ind,14px) - 5px);width:10px;height:10px;margin-top:-5px;border-radius:50%;background:${t.pri};}`,
+      `${rowOn('::after')}{display:block;}`,
+      // M3 switch: 52x32 track, outlined small thumb when off, filled track and large thumb when on
+      `${sw('')}{background:${t.track};border:2px solid ${t.thumb};padding:0 6px;}`,
+      `${sw('::before')}{width:16px;height:16px;background:${t.thumb};box-shadow:none;}`,
+      `${sw('.tk-checked')}{background:${t.pri};border-color:${t.pri};padding:0 4px;}`,
+      `${sw('.tk-checked::before')}{width:24px;height:24px;background:${t.onp};margin-left:auto;}`,
+      `.tk-node.tk-container.tk-card.tk-panel{background:${t.panel};border:none;border-radius:0;box-shadow:-6px 0 24px rgba(0,0,0,.35);}`,
+      // buttons: filled "light" buttons are the app's yellow container with a full radius; tonal otherwise; disabled keeps its hue at low strength
+      `.tk-node.tk-button{background:${t.tonal};border:none;box-shadow:none;}`,
+      '.tk-node.tk-button.tk-btn-light{background:#fffbb9;color:#1a0422;border:none;border-radius:999px;box-shadow:none;}',
+      '.tk-node.tk-button.tk-disabled{opacity:1;}',
+      `.tk-node.tk-button.tk-disabled{background:${t.tonal};}`,
+      '.tk-node.tk-button.tk-btn-light.tk-disabled{background:rgba(255,251,185,.38);border:none;}',
+      '.tk-node.tk-button.tk-btn-light.tk-disabled>.tk-text{opacity:.6;}',
+    ].join('');
+  }
+
+  /** The `left`, `top`, `width` and `height` (px) of a wireframe node's inline `position:fixed` style, or null. */
+  function fixedBox(style) {
+    if (typeof style !== 'string') return null;
+    const box = {};
+    for (const k of ['left', 'top', 'width', 'height']) {
+      const m = new RegExp(`(?:^|;)\\s*${k}\\s*:\\s*(-?[\\d.]+)px`, 'i').exec(style);
+      if (!m) return null;
+      box[k] = Number(m[1]);
+    }
+    return box;
+  }
+
+  /** A checkbox/radio "row" as wide as a chip, not a list row. */
+  function isChipRow(box) {
+    return Boolean(box) && box.width < 150 && box.height <= 40;
+  }
+
+  /** A tall, narrow card (a drawer such as the profile panel), not a list card. */
+  function isPanel(box) {
+    return Boolean(box) && box.height >= 560 && box.width <= 360;
+  }
+
+  /** Icons that point onward and so follow the label (a "Next" button), unlike a leading icon. */
+  const TRAILING_ICONS = new Set(['chevron-right']);
+  const ICON_SIZE = 20;
+  const ICON_GAP = 8;
+
+  /**
+   * Where a button's icon goes when the button also has a label: `{ style, textLeft }`. The label keeps the position the
+   * app recorded (it is `position:fixed`), so the icon goes beside it: before it, after it for a trailing icon. When
+   * there is no room before the label, the icon moves to the button's left edge and `textLeft` (px from the button's
+   * left edge) says where the label must start; otherwise `textLeft` is null. No label: null (the caller centres the icon).
+   */
+  function buttonIconStyle(iconKey, button, text) {
+    if (!button || !text) return null;
+    const textLeft = text.left - button.left;
+    let size = ICON_SIZE;
+    let gap = ICON_GAP;
+    let left;
+    let shiftTo = null;
+    if (TRAILING_ICONS.has(iconKey)) {
+      left = Math.min(textLeft + text.width + 4, button.width - size - 4);
+    } else if (textLeft - gap - size >= 4) {
+      left = textLeft - gap - size;
+    } else {
+      // tight (the label fills the button): a smaller icon at the edge and the label moved right of it
+      size = 16;
+      gap = 6;
+      left = 10;
+      shiftTo = left + size + gap;
+    }
+    const top = Math.round((button.height - size) / 2);
+    return { style: `position: absolute; left: ${Math.round(left)}px; top: ${top}px; width: ${size}px; height: ${size}px; display: block; flex-shrink: 0; pointer-events: none;`, textLeft: shiftTo };
+  }
+
+  /** The row's indicator centre (px from its left edge): a fixed gap before the label, never inside the row's edge. */
+  function indicatorCentre(row, text) {
+    if (!row || !text) return 14;
+    return Math.max(14, Math.round(text.left - row.left - 24));
+  }
+
+  root.ReplayWireframe = { wireframeCss, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre };
+
   root.ReplayAssets = { rewriteCssUrls, cssResourceKey, validAssetUrl, candidateKeys, ASSET_URL_RE };
 
   // ---- Session list: auto refresh and relative time ranges, as on a Grafana dashboard (window.ReplayTime) ----
