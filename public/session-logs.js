@@ -386,8 +386,8 @@
       `.tk-node.tk-button.tk-disabled{background:${t.tonal};}`,
       '.tk-node.tk-button.tk-btn-light.tk-disabled{background:rgba(255,251,185,.38);border:none;}',
       '.tk-node.tk-button.tk-btn-light.tk-disabled>.tk-text{opacity:.6;}',
-      // an icon the player has no glyph for: a neutral outlined square, not the encoder's grey dot
-      `.tk-node.tk-icon:not(.tk-has-icon){background:transparent;border:2px solid ${t.out};border-radius:4px;opacity:.55;}`,
+      // an icon the player has no glyph for: a soft filled disc. Never an outline: an outlined square reads as a checkbox, a ring as a radio button
+      `.tk-node.tk-icon:not(.tk-has-icon){background:${t.out};border:none;border-radius:999px;opacity:.22;}`,
       '.tk-node.tk-icon:not(.tk-has-icon)::before{display:none;}',
     ].join('');
   }

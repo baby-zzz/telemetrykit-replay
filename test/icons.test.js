@@ -27,7 +27,18 @@ test('the glyphs the native libraries name for Material icons are all drawn', ()
   }
 });
 
-test('an icon with no glyph is a neutral outlined square, not the encoder dot', () => {
-  assert.match(wireframe, /\.tk-node\.tk-icon:not\(\.tk-has-icon\)\{background:transparent;border:2px solid/);
+test('an icon with no glyph is a soft disc without an outline, which would read as a checkbox', () => {
+  const rule = /\.tk-node\.tk-icon:not\(\.tk-has-icon\)\{([^`]*)\}`/.exec(wireframe)?.[1];
+  assert.ok(rule, 'the rule for an icon without a glyph');
+  assert.match(rule, /border:none/);
+  assert.match(rule, /border-radius:999px/);
+  assert.doesNotMatch(rule, /solid/);
   assert.match(wireframe, /\.tk-icon:not\(\.tk-has-icon\)::before\{display:none/);
+});
+
+test('the control bar sets its own colours, not the light text of a dark page on its white background', () => {
+  const css = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const rule = /\.rr-controller \{([^}]*)\}/.exec(css)?.[1] || '';
+  assert.match(rule, /background: var\(--panel\) !important/);
+  assert.match(rule, /color: var\(--text\)/);
 });

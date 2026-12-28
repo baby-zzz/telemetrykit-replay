@@ -477,6 +477,26 @@
       .rr-player {
         background: #fff;
       }
+      /* rrweb-player's control bar is white and lets its buttons inherit the page's text colour, which is light here */
+      .rr-controller {
+        background: var(--panel) !important;
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      .rr-controller .rr-timeline__time {
+        color: var(--text) !important;
+      }
+      .rr-controller button:not(.active) {
+        color: var(--text) !important;
+      }
+      .rr-controller button svg {
+        fill: var(--text);
+      }
+      .rr-controller .rr-progress {
+        background: var(--border) !important;
+        /* the borders thin the bar by blending into the controller */
+        border-color: var(--panel) !important;
+      }
       .rr-player__frame {
         position: relative;
       }
