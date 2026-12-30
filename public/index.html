@@ -846,7 +846,7 @@
       .watch-button {
         display: none;
       }
-      /* a round watch's extra buttons, above and below the crown on the case's edge: only when the session used them */
+      /* a round watch's buttons on the case's edge: one above the crown, and one below it only when the session used it */
       .watch-stem {
         position: absolute;
         display: none;
@@ -865,7 +865,7 @@
         top: calc(50% + 24.6cqw);
         transform: translate(-50%, -50%) rotate(32deg);
       }
-      .has-stem-1 .watch-stem-1,
+      .watch-device:not(.watch-device-square) .watch-stem-1,
       .has-stem-2 .watch-stem-2 {
         display: block;
       }

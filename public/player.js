@@ -391,6 +391,11 @@
       ['circle', { cx: '12', cy: '12', r: '9', opacity: '0.25' }],
       ['path', { d: 'M21 12a9 9 0 0 0-9-9' }, [['animateTransform', { attributeName: 'transform', type: 'rotate', from: '0 12 12', to: '360 12 12', dur: '0.9s', repeatCount: 'indefinite' }]]],
     ],
+    // the same ring standing still: how far a pull to refresh has come
+    'progress-ring': [
+      ['circle', { cx: '12', cy: '12', r: '9', opacity: '0.25' }],
+      ['path', { d: 'M21 12a9 9 0 1 1-9-9' }],
+    ],
     // Material-style glyphs the native apps name for their tabs and actions (stroke versions of the filled originals)
     'play-circle': [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M10 8.5l5 3.5-5 3.5z' }]],
     'photo-camera': [
@@ -687,14 +692,15 @@
       // a button that already holds an icon node of its own (data-tk-icon): that node draws it, the button only colours it
       const iconChild = !directIcon && classes.includes('tk-button') ? (node.childNodes || []).find(c => c.type === 2 && c.attributes && typeof c.attributes['data-tk-icon'] === 'string' && Object.prototype.hasOwnProperty.call(ICONS, c.attributes['data-tk-icon'])) : null;
       const iconKey = iconChild ? null : directIcon || asset?.icon || (autoSpinner ? 'spinner' : null);
+      const isRing = iconKey === 'spinner' || iconKey === 'progress-ring';
       if (!asset && WF.isTextButton({ classes, style: a.style, hasIcon: Boolean(iconKey) })) a.class = [...classList(a), 'tk-text-btn'].join(' ');
       // an icon in a button keeps the colour the node records, else contrasts with the button's own background
-      const autoIconColor = !asset?.color && (iconKey || iconChild) && iconKey !== 'spinner' ? WF.iconColor(a.style) : null;
+      const autoIconColor = !asset?.color && (iconKey || iconChild) && !isRing ? WF.iconColor(a.style) : null;
       if (iconChild && autoIconColor) a.style = `${a.style || ''};color: ${autoIconColor} !important;`;
       // an icon node inside a button takes the button's colour, not the stylesheet's faint default
       if (directIcon && !asset?.color && parentClasses.includes('tk-button')) a.style = `${a.style || ''};color: inherit !important;`;
       if (autoSpinner) a.style = `${a.style || ''};background: transparent !important; border: none !important; color: #9aa0a6 !important;`;
-      if (iconKey === 'spinner') a.style = `${a.style || ''};box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important;`;
+      if (isRing) a.style = `${a.style || ''};box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important;`;
 
       if (asset) {
         let styleExtra = '';
@@ -745,7 +751,7 @@
           const placed = textChild ? window.ReplayWireframe.buttonIconStyle(iconKey, window.ReplayWireframe.fixedBox(a.style), window.ReplayWireframe.fixedBox(textChild.attributes.style)) : null;
           const beside = placed?.style || null;
           if (placed?.textLeft != null) textChild.attributes.style = `${textChild.attributes.style};left: ${Math.round(window.ReplayWireframe.fixedBox(a.style).left + placed.textLeft)}px !important;`;
-          const svgStyle = iconKey === 'spinner'
+          const svgStyle = isRing
             ? 'width: 70%; height: 70%; display: block; flex-shrink: 0; pointer-events: none;'
             : beside
             ? beside
@@ -1437,8 +1443,8 @@
     function setPresses(entries) {
       if (!deviceEl) return;
       presses = window.ReplayButtons.buttonPresses(entries).filter(p => window.ReplayButtons.buttonClass(device, p.button));
-      // a round watch's extra buttons are drawn only when the watch has them
-      for (const name of ['stem_1', 'stem_2']) deviceEl.classList.toggle(`has-${name.replace('_', '-')}`, presses.some(p => p.button === name));
+      // most round watches have one button, above the crown; the one below is drawn only when the watch has it
+      deviceEl.classList.toggle('has-stem-2', presses.some(p => p.button === 'stem_2'));
       scheduleInactiveSkip();
     }
     function showPress(press) {
