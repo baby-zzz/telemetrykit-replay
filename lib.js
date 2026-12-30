@@ -70,6 +70,17 @@ export function sampleRateForIssuer(cfg, issuer) {
   return cfg.sampleRate;
 }
 
+const FORM_FACTORS = new Set(['phone', 'tablet', 'watch', 'desktop']);
+const SCREEN_SHAPES = new Set(['round', 'square']);
+
+/** The recording device's optional `formFactor` and `screenShape` of a session request; unknown values are left out. */
+export function deviceMeta(body) {
+  const out = {};
+  if (FORM_FACTORS.has(body?.formFactor)) out.formFactor = body.formFactor;
+  if (SCREEN_SHAPES.has(body?.screenShape)) out.screenShape = body.screenShape;
+  return out;
+}
+
 /** Deterministic sampling per session id (FNV-1a), so a session is either fully recorded or not at all. */
 export function sampled(sessionId, rate) {
   if (rate >= 1) return true;

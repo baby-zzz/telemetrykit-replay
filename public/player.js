@@ -556,6 +556,8 @@
   // Theme of the snapshot being marked: an explicit data-tk-theme="light|dark" (TelemetryKit can tag the root), else the
   // brightness of the first wireframe node's background from the root down (the screen's page background); null = unknown
   let snapshotTheme = null;
+  // size of the recorded screen, from the last meta event before the snapshot
+  let snapshotViewport = null;
   const parseColor = s => {
     let m = /^#([0-9a-f]{3,8})$/i.exec(s);
     if (m) {
@@ -584,7 +586,7 @@
           const c = m && parseColor(m[1].trim());
           // the first node's background, then a full-screen opaque container inside it replaces it: the page, not the app bar's colour behind it
           if (c && c.a > 0.5 && !bg) bg = c;
-          else if (c && c.a >= 0.95 && bg && window.ReplayWireframe.isFullScreen(window.ReplayWireframe.fixedBox(a.style))) bg = c;
+          else if (c && c.a >= 0.95 && bg && window.ReplayWireframe.isFullScreen(window.ReplayWireframe.fixedBox(a.style), snapshotViewport)) bg = c;
         }
       }
       for (const c of n.childNodes || []) walk(c, depth + 1);
@@ -654,7 +656,7 @@
       if (classes.includes('tk-row') && (classes.includes('tk-checkbox') || classes.includes('tk-radio'))) {
         // an indicator is drawn at the left of a list row; a narrow one is a filter chip and has none
         const rowBox = window.ReplayWireframe.fixedBox(a.style);
-        if (window.ReplayWireframe.isChipRow(rowBox)) a.class = [...classes, 'tk-chip'].join(' ');
+        if (window.ReplayWireframe.isChipRow(rowBox, snapshotViewport)) a.class = [...classes, 'tk-chip'].join(' ');
         else {
           // the row's content (thumbnail, label) starts at its leftmost child
           const kids = (node.childNodes || []).filter(c => c.type === 2 && c.attributes).map(c => window.ReplayWireframe.fixedBox(c.attributes.style)).filter(Boolean);
@@ -665,13 +667,13 @@
       const asset = resolveAsset(a, assetMap, { blocked: isBlocked, classes, parentClasses });
       const WF = window.ReplayWireframe;
       // a full-screen button is a dismiss target (a drawer's scrim), not a button with an icon: transparent, or the scrim colour it carries
-      const scrim = !asset && classes.includes('tk-button') && WF.isFullScreen(WF.fixedBox(a.style));
+      const scrim = !asset && classes.includes('tk-button') && WF.isFullScreen(WF.fixedBox(a.style), snapshotViewport);
       if (scrim) a.class = [...classes, 'tk-scrim'].join(' ');
       // a light page below a dark app bar the recording does not carry: draw the band the light title and buttons sit on
       if (classes.includes('tk-container') && inheritedBg) {
         const box = WF.fixedBox(a.style);
         const pageBg = WF.inlineProp(a.style, 'background');
-        if (WF.isFullScreen(box) && pageBg) {
+        if (WF.isFullScreen(box, snapshotViewport) && pageBg) {
           const kinds = (node.childNodes || []).filter(c => c.type === 2 && c.attributes).map(c => {
             const cc = classList(c.attributes);
             return { box: WF.fixedBox(c.attributes.style), color: WF.inlineProp(c.attributes.style, 'color'), kind: cc.includes('tk-scroll') ? 'scroll' : cc.includes('tk-text') ? 'text' : cc.includes('tk-button') ? 'button' : 'other' };
@@ -787,6 +789,7 @@
   const markBlockedEvents = (events, assetMap) => {
     let seq = 1;
     for (const e of events) {
+      if (e.type === 4 && e.data?.width && e.data?.height) snapshotViewport = { width: e.data.width, height: e.data.height };
       if (e.type === 2 && e.data?.node) rewriteNodeCss(e.data.node, assetMap);
       else if (e.type === 3 && e.data?.source === 0) for (const add of e.data.adds || []) rewriteNodeCss(add.node, assetMap);
       if (e.type === 2 && e.data?.node) {
@@ -1234,8 +1237,10 @@
     }
     status(`${events.length} events`);
     const Player = window.rrwebPlayer.default || window.rrwebPlayer;
-    const isMobile = meta.platform === 'ios' || meta.platform === 'android';
     const meta0 = events.find(e => e.type === 4)?.data || { width: 412, height: 915 };
+    const device = window.ReplayDevice.deviceFrame(meta, meta0);
+    const isMobile = device !== null;
+    const isWatch = isMobile && device.startsWith('watch-');
     let landscape = (meta0.width || 412) > (meta0.height || 915);
     const stackedLayout = () => !isMobile && landscape && window.innerWidth >= 900;
     const threeColumns = () => !stackedLayout() && window.innerWidth >= 1200;
@@ -1248,6 +1253,7 @@
       if (stackedLayout()) availH = Math.max(240, Math.min(availH, 0.6 * window.innerHeight, window.innerHeight - playerTop - overheadH - 284));
       const logsReserve = window.innerWidth < 900 || stackedLayout() ? 0 : threeColumns() ? 392 + 332 : 392;
       const availW = Math.max(240, window.innerWidth - (isMobile ? 80 : 40) - logsReserve);
+      if (isWatch) return window.ReplayDevice.watchScale(device, { width: rawW, height: rawH }, availW, availH);
       return Math.min(1, availH / rawH, availW / rawW);
     };
     const rimPx = s => Math.max(1, 0.004 * s);
@@ -1276,9 +1282,23 @@
     // Mount rrweb-player directly inside .phone-screen when mobile so the player's sandboxed <iframe> is never
     // reparented (reparenting an iframe resets its document and breaks rrweb-snapshot's sandbox WeakSet check).
     let phoneDevice = null;
+    let watchDevice = null;
     let mobileWrap = null;
     let playerTarget = $('player');
-    if (isMobile) {
+    if (isWatch) {
+      const watchScreen = el('div', { class: 'watch-screen' });
+      watchDevice = el(
+        'div',
+        { class: device === 'watch-square' ? 'watch-device watch-device-square' : 'watch-device' },
+        el('span', { class: 'watch-band', 'aria-hidden': 'true' }),
+        el('span', { class: 'watch-crown', 'aria-hidden': 'true' }),
+        el('span', { class: 'watch-button', 'aria-hidden': 'true' }),
+        el('div', { class: 'watch-frame' }, watchScreen),
+      );
+      mobileWrap = el('div', { class: 'mobile-player' }, watchDevice);
+      $('player').append(mobileWrap);
+      playerTarget = watchScreen;
+    } else if (isMobile) {
       const phoneScreen = el('div', { class: 'phone-screen' });
       const phoneFrame = el('div', { class: 'phone-frame' }, phoneScreen);
       phoneDevice = el(
@@ -1297,7 +1317,8 @@
 
     window.replayPlayer = new Player({
       target: playerTarget,
-      props: { events, width: initW, height: initH, autoPlay: false, skipInactive: true, inactivePeriodThreshold: 3000, showController: true, mouseTail: false },
+      // maxScale 0: no limit (a watch's small screen is enlarged)
+      props: { events, width: initW, height: initH, ...(isWatch ? { maxScale: 0 } : {}), autoPlay: false, skipInactive: true, inactivePeriodThreshold: 3000, showController: true, mouseTail: false },
     });
 
     const logs = createLogsPanel({
@@ -1318,7 +1339,8 @@
     if (frameEl) frameEl.append(tapOverlay);
     if (mobileWrap && controllerEl) mobileWrap.append(controllerEl);
 
-    function applyPhoneDims(scaledW, scaledH) {
+    function applyDeviceDims(scaledW, scaledH) {
+      if (watchDevice) watchDevice.style.setProperty('--watch-width', `${window.ReplayDevice.watchDevice(device, scaledW).width.toFixed(2)}px`);
       if (!phoneDevice) return;
       const { deviceW, shortDevice, landscape } = solvePhoneFrame(scaledW, scaledH);
       phoneDevice.style.setProperty('--phone-width', `${deviceW}px`);
@@ -1336,7 +1358,7 @@
       currentScale = computeScale(rawW, rawH);
       const scaledW = Math.round(rawW * currentScale);
       const scaledH = Math.round(rawH * currentScale);
-      applyPhoneDims(scaledW, scaledH);
+      applyDeviceDims(scaledW, scaledH);
       if (window.replayPlayer) {
         window.replayPlayer.$set({ width: scaledW, height: scaledH });
         Promise.resolve().then(() => {
@@ -1346,7 +1368,7 @@
       }
     }
 
-    applyPhoneDims(initW, initH);
+    applyDeviceDims(initW, initH);
 
     let lastTap = null;
     function showTap(x, y) {

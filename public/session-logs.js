@@ -405,8 +405,10 @@
   }
 
   /** A checkbox/radio "row" as wide as a chip, not a list row. */
-  function isChipRow(box) {
-    return Boolean(box) && box.width < 150 && box.height <= 40;
+  function isChipRow(box, viewport) {
+    // on a watch a list row is itself narrower than a phone's chip limit
+    const limit = viewport?.width ? Math.min(150, viewport.width * 0.6) : 150;
+    return Boolean(box) && box.width < limit && box.height <= 40;
   }
 
   /** A tall, narrow card (a drawer such as the profile panel), not a list card. */
@@ -492,9 +494,51 @@
   }
 
   /** A box that covers (nearly) the whole screen: a dismiss target or scrim, never a button with a centred icon. */
-  function isFullScreen(box) {
-    return Boolean(box) && box.width >= 300 && box.height >= 500;
+  function isFullScreen(box, viewport) {
+    // a screen smaller than a phone's (a watch): nearly all of it
+    const minWidth = viewport?.width ? Math.min(300, viewport.width * 0.95) : 300;
+    const minHeight = viewport?.height ? Math.min(500, viewport.height * 0.95) : 500;
+    return Boolean(box) && box.width >= minWidth && box.height >= minHeight;
   }
+
+  // ---- Device frame around a native recording (window.ReplayDevice) ----
+  // The watch frame's proportions, in % of the device's width (index.html .watch-device; the screen is what is left of
+  // the case after its rim and bezel)
+  const WATCH = {
+    round: { screen: 78.8, height: 150 },
+    square: { screen: 72, height: 165 },
+  };
+  const WATCH_MAX_SCALE = 2;
+
+  /**
+   * The frame to draw: `watch-round`, `watch-square`, `phone` or null (no frame). Only a session that says it comes from a
+   * watch gets a watch: a phone app in a small window has a small screen too. A watch that does not name its screen's shape
+   * is round when the screen is as wide as it is high.
+   */
+  function deviceFrame(meta, viewport) {
+    if (meta?.formFactor === 'watch') {
+      const { width = 0, height = 0 } = viewport || {};
+      const round = meta.screenShape ? meta.screenShape === 'round' : Math.abs(width - height) <= 0.08 * Math.max(width, height);
+      return round ? 'watch-round' : 'watch-square';
+    }
+    const native = meta?.platform === 'ios' || meta?.platform === 'android';
+    return native || meta?.formFactor === 'phone' || meta?.formFactor === 'tablet' ? 'phone' : null;
+  }
+
+  /** The watch device's outer size (px) around a screen of that width. */
+  function watchDevice(frame, screenWidth) {
+    const w = WATCH[frame === 'watch-round' ? 'round' : 'square'];
+    const width = screenWidth / (w.screen / 100);
+    return { width, height: (width * w.height) / 100 };
+  }
+
+  /** The scale at which the whole watch fits the space; a watch's screen is small, so it is enlarged up to twice. */
+  function watchScale(frame, viewport, availW, availH) {
+    const device = watchDevice(frame, viewport.width);
+    return Math.min(WATCH_MAX_SCALE, availW / device.width, availH / device.height);
+  }
+
+  root.ReplayDevice = { deviceFrame, watchDevice, watchScale };
 
   /**
    * A light-on-dark app bar the recording does not carry: a full-screen page container with a light opaque background

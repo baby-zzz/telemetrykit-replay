@@ -666,6 +666,108 @@
         left: calc(67.8 * var(--u));
         width: calc(15.6 * var(--u));
       }
+      /* Generic watch frame, round or square: no brand. Everything scales with the width (cqw = 1 % of .watch-device's
+         width); the screen is 78.8 % (round) or 72 % (square) of it, as ReplayDevice.watchDevice in session-logs.js says */
+      .watch-device {
+        position: relative;
+        display: block;
+        box-sizing: border-box;
+        container-type: inline-size;
+        width: var(--watch-width, 100%);
+        /* room for the band, which the case covers in the middle, and for the crown at the right */
+        aspect-ratio: 100 / 150;
+      }
+
+      .watch-device-square {
+        aspect-ratio: 100 / 165;
+      }
+
+      /* one strap behind the case, fading out at both ends */
+      .watch-band {
+        position: absolute;
+        inset: 0 23cqw;
+        background: linear-gradient(to right, #232327, #3b3b41 18%, #34343a 50%, #3b3b41 82%, #232327);
+        border-radius: 9cqw;
+        -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+        mask-image: linear-gradient(to bottom, transparent, #000 14%, #000 86%, transparent);
+      }
+
+      .watch-device-square .watch-band {
+        inset: 0 18cqw;
+      }
+
+      .watch-frame {
+        position: absolute;
+        top: 50%;
+        left: 4cqw;
+        right: 4cqw;
+        transform: translateY(-50%);
+        box-sizing: border-box;
+        padding: 1.6cqw;
+        background: linear-gradient(145deg, #8b8b8e, #4a4a4d 35%, #2c2c2e 65%, #6c6c6f);
+        border-radius: 50%;
+        box-shadow:
+          inset 0 0 0 max(0.5px, 0.3cqw) rgba(255, 255, 255, 0.18),
+          0 4cqw 10cqw rgba(0, 0, 0, 0.5);
+      }
+
+      /* the black bezel is the screen's own border: the recording's corners are cut inside it, as the watch cuts them */
+      .watch-screen {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        height: auto;
+        overflow: hidden;
+        background: #000;
+        border: 5cqw solid #000;
+        border-radius: 50%;
+      }
+
+      .watch-device-square .watch-frame {
+        left: 9cqw;
+        right: 9cqw;
+        border-radius: 25cqw;
+      }
+
+      .watch-device-square .watch-screen {
+        border-width: 3.4cqw;
+        border-radius: 23.4cqw;
+      }
+
+      .watch-crown,
+      .watch-button {
+        position: absolute;
+        box-sizing: border-box;
+        background: linear-gradient(to bottom, #3a3a3c, #8b8b8e 30%, #6c6c6f 70%, #2c2c2e);
+      }
+
+      /* round: the crown in the middle of the right side; square: above the middle, with a flat button below */
+      .watch-crown {
+        top: 50%;
+        right: 0.8cqw;
+        width: 4.6cqw;
+        height: 13cqw;
+        transform: translateY(-50%);
+        border-radius: 1.6cqw;
+      }
+
+      .watch-button {
+        display: none;
+      }
+
+      .watch-device-square .watch-crown {
+        top: 41%;
+        right: 5.4cqw;
+      }
+
+      .watch-device-square .watch-button {
+        display: block;
+        top: 53%;
+        right: 7.6cqw;
+        width: 2.4cqw;
+        height: 19cqw;
+        border-radius: 1cqw;
+      }
     </style>
   </head>
   <body>

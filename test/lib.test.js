@@ -158,6 +158,21 @@ test('ingest: session, chunks, caps, playback API, retention', async () => {
   });
 });
 
+test('ingest: a watch session keeps its form factor and screen shape', async () => {
+  await withServer({}, async ({ base, store }) => {
+    const start = (sessionId, device) => fetch(`${base}/ingest/session`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${jwt(good())}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, app: 'baby-zzz', version: '1', platform: 'wearos', environment: 'development', ...device }),
+    });
+    assert.equal((await start('watch001', { formFactor: 'watch', screenShape: 'round' })).status, 200);
+    assert.equal((await start('watch002', { formFactor: 'toaster', screenShape: 7 })).status, 200);
+    const [known, unknown] = ['watch001', 'watch002'].map(id => store.index.get(id));
+    assert.deepEqual([known.platform, known.formFactor, known.screenShape], ['wearos', 'watch', 'round']);
+    assert.deepEqual([unknown.formFactor, unknown.screenShape], [undefined, undefined]);
+  });
+});
+
 test('ingest: sampling rate 0 records nothing', async () => {
   await withServer({ sampleRate: 0 }, async ({ base, store }) => {
     const body = await (await startSession(base, 'sess0009')).json();
