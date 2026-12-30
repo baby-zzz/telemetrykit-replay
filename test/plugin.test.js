@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
+const PluginPage = () => null;
+
 function loadModule() {
   const code = fs.readFileSync(new URL('../grafana-plugin/module.js', import.meta.url), 'utf8');
   const configPages = [];
@@ -21,7 +23,7 @@ function loadModule() {
   let deps;
   const define = (names, factory) => {
     deps = names;
-    exported = factory({ AppPlugin }, { locationService: null, config: { appSubUrl: '' } }, { Button: () => null }, { createElement: (...a) => a, useState() {}, useRef() {}, useEffect() {} });
+    exported = factory({ AppPlugin, PageLayoutType: { Custom: 2 } }, { locationService: null, config: { appSubUrl: '' }, PluginPage }, { Button: () => null }, { createElement: (...a) => a, useState() {}, useRef() {}, useEffect() {} });
   };
   new Function('define', code)(define); // same realm, so deepEqual compares plain objects
   return { exported, configPages, deps };
@@ -52,9 +54,18 @@ test('proxy routes: Viewer player and Admin manage, both with the shared secret 
 });
 
 test('the root page asks for the Configuration page until a replay server is set', () => {
-  const page = exported.plugin.root({ meta: { jsonData: {} } });
+  const [, , [Content, props]] = exported.plugin.root({ meta: { jsonData: {} } });
+  const page = Content(props);
   assert.match(JSON.stringify(page), /not connected to a replay server yet/);
   assert.match(JSON.stringify(page), /\/plugins\/telemetrykit-replay-app\?page=configuration/);
+});
+
+test('the root page is inside Grafana’s PluginPage, which brings the header and menu on a direct load', () => {
+  for (const jsonData of [{}, { replayUrl: 'http://127.0.0.1:1' }]) {
+    const [Page, props] = exported.plugin.root({ meta: { jsonData } });
+    assert.equal(Page, PluginPage);
+    assert.deepEqual(props, { layout: 2 });
+  }
 });
 
 test('scopeCss: the player page CSS for a shadow root', () => {

@@ -317,7 +317,17 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
     return h('div', { ref: hostRef, style: { minHeight: 'calc(100vh - 56px)' } });
   }
 
+  // Grafana shows its header and menu only once a page has rendered its page component: without PluginPage they were
+  // missing when the player's address was opened directly (they stayed when coming from another Grafana page). Custom: no
+  // title, padding or tabs around the player.
   function ReplayPage(props) {
+    var PluginPage = RT.PluginPage;
+    var content = h(ReplayContent, props);
+    if (!PluginPage) return content;
+    return h(PluginPage, { layout: ((data.PageLayoutType || (data.default && data.default.PageLayoutType)) || {}).Custom }, content);
+  }
+
+  function ReplayContent(props) {
     var meta = (props && props.meta) || {};
     var jsonData = isObject(meta.jsonData) ? meta.jsonData : {};
     if (!jsonData.replayUrl) {
