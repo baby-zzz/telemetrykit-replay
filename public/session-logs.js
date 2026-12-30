@@ -646,6 +646,115 @@
 
   root.ReplayWireframe = { wireframeCss, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, iconColor, isFullScreen, headerBand, isTextButton };
 
+  // ---- Gestures on the screen (window.ReplayGestures): from rrweb's touch events to moving fingers ----
+  // A gesture lasts from the first finger down until none is left. `pointer` tells the fingers apart; recordings from
+  // before the libraries sent paths have only where a finger came down and where it was lifted: a straight line then.
+  const TAP_TOLERANCE = 10;
+  // with several fingers down nothing is a tap, and a pinch may be small
+  const PINCH_TOLERANCE = 2;
+  const HOLD_MS = 500;
+  const TRAIL_MS = 450;
+  const FADE_MS = 350;
+  const LONGEST_MS = 120000;
+  const isTouch = e => e?.type === 3 && e.data?.source === 2 && e.data.pointerType === 2;
+  const eventKey = e => `${e.timestamp}/${e.data.type}/${e.data.x}/${e.data.y}/${e.data.pointer ?? 0}`;
+  const finite = (...values) => values.every(v => typeof v === 'number' && Number.isFinite(v));
+
+  function finishGesture(g) {
+    const tolerance = g.fingers.length > 1 ? PINCH_TOLERANCE : TAP_TOLERANCE;
+    for (const f of g.fingers) {
+      f.points.sort((a, b) => a.t - b.t);
+      f.end = Math.max(f.end ?? 0, f.points[f.points.length - 1].t);
+      f.moved = f.points.some(p => Math.hypot(p.x - f.points[0].x, p.y - f.points[0].y) > tolerance);
+    }
+    g.end = Math.max(...g.fingers.map(f => f.end));
+    g.kind = g.fingers.length > 1 ? 'multi' : g.fingers[0].moved ? 'drag' : g.end - g.start >= HOLD_MS ? 'hold' : 'tap';
+    delete g.down;
+    return g;
+  }
+
+  // { gestures (without plain taps), covered: the touch events that must not show a tap of their own }
+  function readGestures(events) {
+    const all = [];
+    let g = null;
+    const close = () => {
+      if (g) all.push(finishGesture(g));
+      g = null;
+    };
+    for (const e of events) {
+      const t = e?.timestamp;
+      const d = e?.data;
+      if (g && t - g.start > LONGEST_MS) close();
+      if (isTouch(e) && finite(t, d.x, d.y)) {
+        const pointer = d.pointer ?? 0;
+        if (d.type === 7) {
+          // the finger's end is missing
+          if (g?.down.has(pointer)) close();
+          g ??= { start: t, fingers: [], down: new Map(), events: [] };
+          const finger = { points: [{ t, x: d.x, y: d.y }] };
+          g.fingers.push(finger);
+          g.down.set(pointer, finger);
+          g.events.push(eventKey(e));
+        } else if (d.type === 9 || d.type === 10) {
+          const finger = g?.down.get(pointer);
+          if (!finger) continue;
+          finger.points.push({ t, x: d.x, y: d.y });
+          finger.end = t;
+          g.down.delete(pointer);
+          if (!g.down.size) close();
+        } else if (d.type === 2) {
+          // the click comes with the end, before or after it
+          const last = g ?? all[all.length - 1];
+          if (last && t >= last.start && (g || t - last.end <= 100)) last.events.push(eventKey(e));
+        }
+      } else if (e?.type === 3 && d?.source === 6 && Array.isArray(d.positions)) {
+        const finger = g?.down.get(d.pointer ?? 0);
+        if (!finger) continue;
+        for (const p of d.positions) if (finite(p?.x, p?.y, p?.timeOffset)) finger.points.push({ t: t + p.timeOffset, x: p.x, y: p.y });
+      }
+    }
+    close();
+    const covered = new Set();
+    // a tap shows once, where the finger came down
+    for (const one of all) for (const key of one.kind === 'tap' ? one.events.slice(1) : one.events) covered.add(key);
+    return { gestures: all.filter(one => one.kind !== 'tap'), covered };
+  }
+
+  function positionAt(points, t) {
+    if (t <= points[0].t) return points[0];
+    for (let i = 1; i < points.length; i++) {
+      const [a, b] = [points[i - 1], points[i]];
+      if (t > b.t) continue;
+      const part = b.t > a.t ? (t - a.t) / (b.t - a.t) : 1;
+      return { t, x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part };
+    }
+    return points[points.length - 1];
+  }
+
+  // The fingers to draw at a moment: { x, y, trail: [{x, y}], held: 0..1, opacity }; a lifted finger fades
+  function fingersAt(gestures, t) {
+    const out = [];
+    for (const g of gestures) {
+      if (t < g.start || t > g.end + FADE_MS) continue;
+      for (const f of g.fingers) {
+        if (t < f.points[0].t || t > f.end + FADE_MS) continue;
+        const at = positionAt(f.points, t);
+        const from = t - TRAIL_MS;
+        const trail = f.moved && from < f.end ? [positionAt(f.points, from), ...f.points.filter(p => p.t > from && p.t < t), at] : [];
+        out.push({
+          x: at.x,
+          y: at.y,
+          trail: trail.map(({ x, y }) => ({ x, y })),
+          held: f.moved ? 0 : Math.min(1, (Math.min(t, f.end) - f.points[0].t) / 1000),
+          opacity: t <= f.end ? 1 : 1 - (t - f.end) / FADE_MS,
+        });
+      }
+    }
+    return out;
+  }
+
+  root.ReplayGestures = { readGestures, fingersAt, eventKey };
+
   root.ReplayAssets = { rewriteCssUrls, cssResourceKey, validAssetUrl, candidateKeys, ASSET_URL_RE };
 
   // ---- Session list: auto refresh and relative time ranges, as on a Grafana dashboard (window.ReplayTime) ----

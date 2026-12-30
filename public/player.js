@@ -1374,9 +1374,42 @@
 
     applyDeviceDims(initW, initH);
 
+    // Swipes, drags, long presses and several fingers: drawn from the replay clock, so they also stand still and go back
+    const { gestures, covered } = window.ReplayGestures.readGestures(events);
+    const SVG = 'http://www.w3.org/2000/svg';
+    const trails = document.createElementNS(SVG, 'svg');
+    trails.setAttribute('class', 'tk-trails');
+    let fingerMarks = [];
+    tapOverlay.append(trails);
+    function syncGestures() {
+      const metaData = replayer?.getMetaData?.();
+      if (!gestures.length || typeof metaData?.startTime !== 'number') return;
+      const fingers = window.ReplayGestures.fingersAt(gestures, metaData.startTime + (replayer.getCurrentTime?.() ?? 0));
+      if (!fingers.length && !fingerMarks.length) return;
+      for (const mark of fingerMarks) mark.remove();
+      fingerMarks = [];
+      if (!fingers.length || !tapOverlay.isConnected) return;
+      const at = screenToOverlay();
+      for (const finger of fingers) {
+        const { px, py } = at(finger.x, finger.y);
+        if (finger.trail.length > 1) {
+          const line = document.createElementNS(SVG, 'polyline');
+          const path = finger.trail.map(p => at(p.x, p.y));
+          line.setAttribute('points', path.map(p => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' '));
+          line.setAttribute('opacity', (finger.opacity * 0.75).toFixed(2));
+          trails.append(line);
+          fingerMarks.push(line);
+        }
+        const style = `left:${px.toFixed(1)}px;top:${py.toFixed(1)}px;opacity:${finger.opacity.toFixed(2)};--tk-held:${finger.held.toFixed(2)};`;
+        const dot = el('span', { class: 'tk-finger', style });
+        tapOverlay.append(dot);
+        fingerMarks.push(dot);
+      }
+    }
+
     let lastTap = null;
-    function showTap(x, y) {
-      if (!tapOverlay.isConnected) return;
+    // From a point on the recorded screen to one on the overlay
+    function screenToOverlay() {
       const replayer = window.replayPlayer?.getReplayer?.();
       const iframe = replayer?.iframe;
       const or = tapOverlay.getBoundingClientRect();
@@ -1385,8 +1418,11 @@
       const sy = ir && ir.height > 0 ? ir.height / (iframe.offsetHeight || currentRawH) : currentScale;
       const offX = ir && ir.width > 0 ? ir.left - or.left : 0;
       const offY = ir && ir.height > 0 ? ir.top - or.top : 0;
-      const px = offX + x * sx;
-      const py = offY + y * sy;
+      return (x, y) => ({ px: offX + x * sx, py: offY + y * sy });
+    }
+    function showTap(x, y) {
+      if (!tapOverlay.isConnected) return;
+      const { px, py } = screenToOverlay()(x, y);
       const dot = el('span', { class: 'tk-tap', style: `left:${px.toFixed(1)}px;top:${py.toFixed(1)}px;` });
       dot.addEventListener('animationend', () => dot.remove(), { once: true });
       setTimeout(() => dot.remove(), 700);
@@ -1497,7 +1533,7 @@
         if (event.data.type !== 7 && event.data.type !== 2) return;
         const { x, y } = event.data;
         if (typeof x !== 'number' || typeof y !== 'number') return;
-        if (!isLiveEvent) return;
+        if (!isLiveEvent || covered.has(window.ReplayGestures.eventKey(event))) return;
         const wallNow = performance.now();
         const evTs = Number(event.timestamp) || 0;
         if (
@@ -1518,6 +1554,7 @@
     const syncLogs = () => {
       logs.update();
       syncPresses();
+      syncGestures();
     };
     window.replayPlayer.addEventListener?.('ui-update-current-time', syncLogs);
     if (replayer?.on) for (const ev of ['start', 'pause', 'resume', 'skip-start', 'skip-end']) replayer.on(ev, syncLogs);
