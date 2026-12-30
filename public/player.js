@@ -915,7 +915,7 @@
 
   // Session logs panel: Faro logs of the session (Loki through Grafana's data source proxy, with the viewer's own Grafana session),
   // karaoke-highlighted by the replay's current time. Pure logic lives in session-logs.js.
-  function createLogsPanel({ container, sid, events, meta, getReplayer, getPlayer, signal, isStale, getLayout }) {
+  function createLogsPanel({ container, sid, events, meta, getReplayer, getPlayer, signal, isStale, getLayout, onEntries }) {
     const SL = window.SessionLogs;
     let dead = false;
     let entries = [];
@@ -1153,6 +1153,7 @@
         .then(json => {
           if (dead || isStale()) return;
           entries = SL.toEntries(json);
+          onEntries?.(entries);
           if (!entries.length) {
             title.textContent = 'Session logs (0)';
             note('No Faro logs for this session');
@@ -1293,6 +1294,8 @@
         el('span', { class: 'watch-band', 'aria-hidden': 'true' }),
         el('span', { class: 'watch-crown', 'aria-hidden': 'true' }),
         el('span', { class: 'watch-button', 'aria-hidden': 'true' }),
+        el('span', { class: 'watch-stem watch-stem-1', 'aria-hidden': 'true' }),
+        el('span', { class: 'watch-stem watch-stem-2', 'aria-hidden': 'true' }),
         el('div', { class: 'watch-frame' }, watchScreen),
       );
       mobileWrap = el('div', { class: 'mobile-player' }, watchDevice);
@@ -1331,6 +1334,7 @@
       signal,
       isStale: () => seq !== routeSeq,
       getLayout: logsLayout,
+      onEntries: entries => setPresses(entries),
     });
     const playerRoot = playerTarget.querySelector('.rr-player');
     const frameEl = playerRoot?.querySelector('.rr-player__frame');
@@ -1389,7 +1393,52 @@
       tapOverlay.append(dot);
     }
 
+    // The device's own buttons, from the session's logs: the same dot over the drawn button, held for a long press, and
+    // a moving ridge over the crown
+    let presses = [];
+    let pressClock = null;
+    const deviceEl = phoneDevice || watchDevice;
+    function setPresses(entries) {
+      if (!deviceEl) return;
+      presses = window.ReplayButtons.buttonPresses(entries).filter(p => window.ReplayButtons.buttonClass(device, p.button));
+      // a round watch's extra buttons are drawn only when the watch has them
+      for (const name of ['stem_1', 'stem_2']) deviceEl.classList.toggle(`has-${name.replace('_', '-')}`, presses.some(p => p.button === name));
+      scheduleInactiveSkip();
+    }
+    function showPress(press) {
+      const button = deviceEl.querySelector(`.${window.ReplayButtons.buttonClass(device, press.button)}`);
+      if (!button) return;
+      const br = button.getBoundingClientRect();
+      const dr = deviceEl.getBoundingClientRect();
+      if (!br.width || !br.height) return;
+      const at = `left:${(br.left - dr.left + br.width / 2).toFixed(1)}px;top:${(br.top - dr.top + br.height / 2).toFixed(1)}px;`;
+      const mark =
+        press.kind === 'turn'
+          ? el('span', {
+              class: press.down ? 'tk-turn tk-turn-down' : 'tk-turn',
+              style: `${at}width:${Math.max(10, br.width * 1.4).toFixed(1)}px;height:${Math.max(24, br.height * 1.25).toFixed(1)}px;`,
+            })
+          : el('span', { class: press.kind === 'hold' ? 'tk-tap tk-button-tap tk-hold' : 'tk-tap tk-button-tap', style: `${at}--tk-hold:${press.ms}ms;` });
+      mark.setAttribute('aria-hidden', 'true');
+      // a held dot runs two animations: gone after the second
+      mark.addEventListener('animationend', e => {
+        if (e.animationName !== 'tk-hold-press') mark.remove();
+      });
+      setTimeout(() => mark.remove(), press.ms + 1200);
+      deviceEl.append(mark);
+    }
+    function syncPresses() {
+      const metaData = replayer?.getMetaData?.();
+      if (!presses.length || typeof metaData?.startTime !== 'number') return;
+      const now = metaData.startTime + (replayer.getCurrentTime?.() ?? 0);
+      const from = pressClock;
+      pressClock = now;
+      if (from === null || !isPlayingNow()) return;
+      window.ReplayButtons.pressesBetween(presses, from, now, replayer.speedService?.state?.matches?.('skipping') === true).forEach(showPress);
+    }
+
     const replayer = window.replayPlayer.getReplayer?.();
+    const isPlayingNow = () => replayer.service?.state?.matches?.('playing') ?? replayer.service?.state?.value === 'playing';
     const INACTIVE_GAP_MS = 3000;
     const LEAD_IN_MS = 250;
     let skipTimer = null;
@@ -1403,17 +1452,19 @@
       if (!metaData || typeof metaData.startTime !== 'number') return;
       const curOffset = replayer.getCurrentTime?.() ?? 0;
       const playTs = typeof fromTs === 'number' ? Math.max(fromTs, metaData.startTime + curOffset) : metaData.startTime + curOffset;
-      const next = events.find(ev => ev.timestamp > playTs + 50);
-      if (!next) return;
-      const gap = next.timestamp - playTs;
+      const nextEvent = events.find(ev => ev.timestamp > playTs + 50);
+      if (!nextEvent) return;
+      // a button press on an idle screen is worth stopping for, too
+      const nextPress = presses.find(p => p.ts > playTs + 50);
+      const nextTs = nextPress ? Math.min(nextEvent.timestamp, nextPress.ts) : nextEvent.timestamp;
+      const gap = nextTs - playTs;
       if (gap <= INACTIVE_GAP_MS) return;
-      const targetOffset = Math.max(0, next.timestamp - metaData.startTime - LEAD_IN_MS);
+      const targetOffset = Math.max(0, nextTs - metaData.startTime - LEAD_IN_MS);
       if (targetOffset <= curOffset + 100) return;
       skipTimer = setTimeout(() => {
         skipTimer = null;
         if (seq !== routeSeq || !replayer || !replayer.config?.skipInactive) return;
-        const playing = replayer.service?.state?.matches?.('playing') ?? replayer.service?.state?.value === 'playing';
-        if (!playing) return;
+        if (!isPlayingNow()) return;
         const nowOffset = replayer.getCurrentTime?.() ?? 0;
         if (targetOffset > nowOffset + 100) {
           replayer.play(targetOffset);
@@ -1464,7 +1515,10 @@
     }
 
     // karaoke sync: the logs panel follows the replay clock
-    const syncLogs = () => logs.update();
+    const syncLogs = () => {
+      logs.update();
+      syncPresses();
+    };
     window.replayPlayer.addEventListener?.('ui-update-current-time', syncLogs);
     if (replayer?.on) for (const ev of ['start', 'pause', 'resume', 'skip-start', 'skip-end']) replayer.on(ev, syncLogs);
     // hot keys while the player page has focus: Space play/pause, left/right arrow previous/next log line

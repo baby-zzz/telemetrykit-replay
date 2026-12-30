@@ -69,6 +69,77 @@
   };
   const isNoisy = k => NOISY_KEYS.has(k) || NOISY_PREFIXES.some(p => k.startsWith(p) && !k.startsWith('event_data_'));
 
+  // ---- The device's own buttons: `device_button` and `app_left` events of the TelemetryKit libraries ----
+  const BUTTON_NAMES = {
+    volume_up: 'Volume up',
+    volume_down: 'Volume down',
+    stem_primary: 'Main button',
+    stem_1: 'Button 1',
+    stem_2: 'Button 2',
+    stem_3: 'Button 3',
+    crown: 'Crown',
+  };
+  const MAX_HOLD_MS = 10000;
+  const heldMs = f => {
+    const ms = Number(f.event_data_duration_ms);
+    return Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_HOLD_MS) : 0;
+  };
+
+  // The log line of such an event in words, or null for any other line
+  function describeButton(f) {
+    if (f.event_name === 'app_left') return f.event_data_reason === 'screen_off' ? 'App left (screen off)' : 'App left';
+    if (f.event_name !== 'device_button') return null;
+    const name = Object.hasOwn(BUTTON_NAMES, f.event_data_button) ? BUTTON_NAMES[f.event_data_button] : null;
+    if (!name) return null;
+    switch (f.event_data_action) {
+      case 'press':
+        return `${name}: pressed`;
+      case 'long_press':
+        return `${name}: long press${heldMs(f) ? ` (${(heldMs(f) / 1000).toFixed(1)} s)` : ''}`;
+      case 'turn':
+        return `${name}: turned ${f.event_data_direction === 'down' ? 'down' : 'up'}`;
+      // an iPhone tells an app only that the volume changed, by a button or in Control Center
+      case 'volume_changed':
+        return `${name}: volume changed`;
+      case 'volume_changing':
+        return `${name}: volume still changing`;
+      default:
+        return null;
+    }
+  }
+
+  // The presses to show on the drawn device, by the time they began: { ts, button, kind: tap|hold|turn, ms, down }
+  function buttonPresses(entries) {
+    const out = [];
+    for (const { ts, fields: f } of entries) {
+      if (f.event_name !== 'device_button' || !describeButton(f)) continue;
+      const action = f.event_data_action;
+      const kind = action === 'turn' ? 'turn' : action === 'long_press' || action === 'volume_changing' ? 'hold' : 'tap';
+      // Android reports a press when the button is let go
+      const ms = heldMs(f);
+      out.push({ ts: ts - ms, button: f.event_data_button, kind, ms: kind === 'hold' ? ms || 1000 : 0, down: f.event_data_direction === 'down' });
+    }
+    return out.sort((a, b) => a.ts - b.ts);
+  }
+
+  // Those the replay clock passed going from one moment to the next. A longer step is a seek, except while the player
+  // hurries through an idle stretch: then the last one is still shown.
+  const MAX_STEP_MS = 1000;
+  function pressesBetween(presses, from, to, skipping = false) {
+    if (!(to > from) || (to - from > MAX_STEP_MS && !skipping)) return [];
+    const passed = presses.filter(p => p.ts > from && p.ts <= to);
+    return to - from > MAX_STEP_MS ? passed.slice(-1) : passed;
+  }
+
+  // The class of the drawn button, or null when the frame has none for it (no guessing)
+  function buttonClass(device, button) {
+    if (device === 'phone') return { volume_up: 'phone-button-volume-up', volume_down: 'phone-button-volume-down' }[button] ?? null;
+    if (device !== 'watch-round' && device !== 'watch-square') return null;
+    if (button === 'crown' || button === 'stem_primary') return 'watch-crown';
+    if (device === 'watch-round') return { stem_1: 'watch-stem-1', stem_2: 'watch-stem-2' }[button] ?? null;
+    return button === 'stem_1' ? 'watch-button' : null;
+  }
+
   function summarize(category, f) {
     const extra = (prefix, max) =>
       Object.keys(f)
@@ -77,6 +148,8 @@
         .map(k => `${k.slice(prefix.length)}=${short(f[k], 40)}`);
     if (category === 'error' && f.kind === 'exception') return short([f.type, f.value].filter(Boolean).join(': ') || f.message || 'exception', 300);
     if (f.kind === 'log' || (category === 'error' && f.message)) return short(f.message || '', 300);
+    const button = describeButton(f);
+    if (button) return button;
     if (f.kind === 'event' || f.event_name) {
       return short([f.event_name || 'event', ...extra('event_data_', 3)].join(' '), 300);
     }
@@ -283,6 +356,8 @@
     walk(value, 0);
     return toks;
   }
+
+  root.ReplayButtons = { buttonPresses, pressesBetween, buttonClass };
 
   root.SessionLogs = { parseLogfmt, parseFaroTimestamp, toEntries, currentIndex, buildLokiUrl, buildQuery, exploreUrl, lokiUidOf, logSelectorOf, grafanaBaseOf, DEFAULT_LOKI_UID, DEFAULT_LOG_SELECTOR, validSessionId, formatOffset, typeValue, toDetail, detailTokens, DETAIL_PREFIXES, MAX_LINES, PAD_MS };
 
