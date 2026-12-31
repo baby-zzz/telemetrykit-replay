@@ -110,3 +110,18 @@ test('isTextButton: a button with no captured background and no filled style', (
   assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-button'], style: '', hasIcon: true }), false);
   assert.equal(WF.isTextButton({ classes: ['tk-node', 'tk-row'], style: '' }), false);
 });
+
+test('isMultiline: a text box two lines high for its font wraps, one line does not', () => {
+  assert.equal(WF.isMultiline('left:9px;top:10px;width:121px;height:39.6px;font-size:16px;'), true);
+  assert.equal(WF.isMultiline('left:9px;top:10px;width:121px;height:19.5px;font-size:16px;'), false);
+  // no font size recorded, or no box
+  assert.equal(WF.isMultiline('left:9px;top:10px;width:121px;height:39.6px;'), false);
+  assert.equal(WF.isMultiline('font-size:16px;'), false);
+  assert.equal(WF.isMultiline(undefined), false);
+});
+
+test('APPLE_CSS: no outline around a button with a background of its own, no disc behind a drawn icon, no Material rules', () => {
+  assert.ok(WF.APPLE_CSS.includes('.tk-button[style*="background:"]:not([style*="border:"]){border:none;}'));
+  assert.ok(WF.APPLE_CSS.includes('.tk-icon.tk-has-icon{background:transparent;}'));
+  assert.doesNotMatch(WF.APPLE_CSS, /tk-switch|tk-row/);
+});

@@ -557,6 +557,16 @@
   }
 
   /**
+   * Whether a text node's box is at least two lines high for its font: the encoder keeps texts on one line, which would cut
+   * a text the app showed over several. Without a recorded font size there is nothing to tell by.
+   */
+  function isMultiline(style) {
+    const box = fixedBox(style);
+    const size = parseFloat(inlineProp(style, 'font-size'));
+    return Boolean(box) && size > 0 && box.height >= size * 2;
+  }
+
+  /**
    * The colour for an icon drawn in a button: the node's own inline `color` when it records one, else white-ish on a dark
    * background and dark on a light one (an opaque-enough inline background), else null (the caller keeps inheriting).
    */
@@ -644,7 +654,15 @@
     return !classes.some(c => c.startsWith('tk-btn-') && c !== 'tk-btn-light');
   }
 
-  root.ReplayWireframe = { wireframeCss, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, iconColor, isFullScreen, headerBand, isTextButton };
+  /**
+   * For recordings of TelemetryKit for Swift: no outline around a button that recorded its own background, none behind an
+   * icon the player draws. Apple's switches and rows are not Material's, so `wireframeCss` is not for them.
+   */
+  const APPLE_CSS =
+    '.tk-node.tk-button[style*="background:"]:not([style*="border:"]){border:none;}' +
+    '.tk-node.tk-icon.tk-has-icon{background:transparent;}.tk-node.tk-icon.tk-has-icon::before{display:none;}';
+
+  root.ReplayWireframe = { wireframeCss, APPLE_CSS, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, isMultiline, iconColor, isFullScreen, headerBand, isTextButton };
 
   // ---- Gestures on the screen (window.ReplayGestures): from rrweb's touch events to moving fingers ----
   // A gesture lasts from the first finger down until none is left. `pointer` tells the fingers apart; recordings from

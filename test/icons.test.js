@@ -22,7 +22,7 @@ test('every icon the README lists has a glyph in the player', () => {
 });
 
 test('the glyphs the native libraries name for Material icons are all drawn', () => {
-  for (const key of ['headphones', 'picture-in-picture', 'flashlight', 'warning', 'camera-switch', 'fullscreen', 'volume-up', 'volume-down', 'lock-open', 'chevron-left', 'logout', 'play-circle', 'photo-camera']) {
+  for (const key of ['headphones', 'picture-in-picture', 'flashlight', 'warning', 'camera-switch', 'fullscreen', 'volume-up', 'volume-down', 'lock-open', 'chevron-left', 'bell-filled', 'moon-filled', 'logout', 'play-circle', 'photo-camera']) {
     assert.ok(defined(key), key);
   }
 });
@@ -50,4 +50,8 @@ test('the control bar sets its own colours, not the light text of a dark page on
   const rule = /\.rr-controller \{([^}]*)\}/.exec(css)?.[1] || '';
   assert.match(rule, /background: var\(--panel\) !important/);
   assert.match(rule, /color: var\(--text\)/);
+});
+
+test("the player adds its rules to a stylesheet the recording carries as _cssText (TelemetryKit for Swift)", () => {
+  assert.match(player, /a\._cssText \+= `\/\*tk-fidelity\*\/\$\{window\.ReplayWireframe\.APPLE_CSS\}`/);
 });

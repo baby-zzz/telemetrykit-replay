@@ -453,6 +453,11 @@
     'camera-off': [['rect', { x: '2', y: '6', width: '14', height: '12', rx: '2' }], ['path', { d: 'M16 10l6-3v10l-6-3z' }], ['path', { d: 'M3 3l18 18' }]],
     gift: [['rect', { x: '3', y: '8', width: '18', height: '5', rx: '1' }], ['path', { d: 'M5 13v7h14v-7' }], ['path', { d: 'M12 8v12' }], ['path', { d: 'M12 8c-1-3-5-4-5-1.5S10 8 12 8z' }], ['path', { d: 'M12 8c1-3 5-4 5-1.5S14 8 12 8z' }]],
     'credit-card': [['rect', { x: '2.5', y: '5', width: '19', height: '14', rx: '2' }], ['path', { d: 'M2.5 10h19' }], ['path', { d: 'M6 15h4' }]],
+    'bell-filled': [
+      ['path', { d: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9', fill: 'currentColor' }],
+      ['path', { d: 'M13.73 21a2 2 0 0 1-3.46 0' }],
+    ],
+    'moon-filled': [['path', { d: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z', fill: 'currentColor' }]],
     moon: [['path', { d: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z' }]],
     'do-not-disturb': [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M7.5 12h9' }]],
     fullscreen: [['path', { d: 'M4 9V4h5' }], ['path', { d: 'M20 9V4h-5' }], ['path', { d: 'M4 15v5h5' }], ['path', { d: 'M20 15v5h-5' }]],
@@ -664,9 +669,14 @@
       }
     }
     const a = node.type === 2 && node.attributes;
+    // TelemetryKit for Swift inlines its stylesheet as rrweb does a linked one: in an attribute, not in a text node
+    if (a && typeof a._cssText === 'string' && a._cssText.includes('.tk-node{') && !a._cssText.includes('/*tk-fidelity*/')) {
+      a._cssText += `/*tk-fidelity*/${window.ReplayWireframe.APPLE_CSS}`;
+    }
     if (a) {
       const classes = classList(a);
       const isBlocked = Boolean(a.rr_width) || classes.includes('tk-blocked');
+      if (classes.includes('tk-text') && window.ReplayWireframe.isMultiline(a.style)) a.style = `${a.style};white-space: normal !important;line-height: 1.2 !important;`;
       if (classes.includes('tk-card')) {
         // a tall, narrow card is a side panel: opaque, so the screen behind it does not show through
         const cardBox = window.ReplayWireframe.fixedBox(a.style);
@@ -765,12 +775,17 @@
           const placed = textChild ? window.ReplayWireframe.buttonIconStyle(iconKey, window.ReplayWireframe.fixedBox(a.style), window.ReplayWireframe.fixedBox(textChild.attributes.style)) : null;
           const beside = placed?.style || null;
           if (placed?.textLeft != null) textChild.attributes.style = `${textChild.attributes.style};left: ${Math.round(window.ReplayWireframe.fixedBox(a.style).left + placed.textLeft)}px !important;`;
+          // an icon node as small as an icon is the picture itself; a larger one is a touch target around it
+          const iconBox = directIcon && classes.includes('tk-icon') ? window.ReplayWireframe.fixedBox(a.style) : null;
+          const pictureOnly = Boolean(iconBox) && Math.max(iconBox.width, iconBox.height) <= 26;
           const svgStyle = isRing
             ? 'width: 70%; height: 70%; display: block; flex-shrink: 0; pointer-events: none;'
             : beside
             ? beside
             : isTabWithText
             ? `position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: 24px; height: 24px; display: block; pointer-events: none;${tabColor ? ` color: ${tabColor};` : ''}`
+            : pictureOnly
+            ? 'width: 100%; height: 100%; display: block; flex-shrink: 0; pointer-events: none;'
             : 'width: 22px; height: 22px; max-width: 72%; max-height: 72%; display: block; flex-shrink: 0; pointer-events: none;';
           const svgColor = autoIconColor && !isTabWithText ? ` color: ${autoIconColor};` : '';
           const svg = makeIconSvgNode(iconKey, nextId, svgStyle + svgColor);
@@ -1262,6 +1277,8 @@
     const device = window.ReplayDevice.deviceFrame(meta, meta0);
     const isMobile = device !== null;
     const isWatch = isMobile && device.startsWith('watch-');
+    // phones and watches have no mouse pointer: the replayer would leave its own in the corner until the first touch
+    $('player').classList.toggle('no-pointer', isMobile);
     let landscape = (meta0.width || 412) > (meta0.height || 915);
     const stackedLayout = () => !isMobile && landscape && window.innerWidth >= 900;
     const threeColumns = () => !stackedLayout() && window.innerWidth >= 1200;
