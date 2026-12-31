@@ -1273,7 +1273,7 @@
           {},
           `Session ${meta.sessionId} · user `,
           spaLink(`?user=${encodeURIComponent(meta.userId)}`, meta.userId),
-          ` · ${meta.app} ${meta.version} · ${meta.platform} · ${meta.environment} · ${fmtTime(meta.firstEventAt || meta.createdAt)} · ${duration(meta)} · ${fmtBytes(meta.bytes)} · `,
+          ` · ${meta.app} ${meta.version} · ${window.SessionLogs.sdkLabel(meta, true)}${meta.platform} · ${meta.environment} · ${fmtTime(meta.firstEventAt || meta.createdAt)} · ${duration(meta)} · ${fmtBytes(meta.bytes)} · `,
           el('a', { href: faroLogsUrl(meta.sessionId), target: '_top' }, 'Faro logs'),
           keepControls(meta),
         ),
@@ -1659,6 +1659,12 @@
     };
   }
 
+  // the TelemetryKit version that recorded the session
+  function sdkCell(m) {
+    const label = window.SessionLogs.sdkLabel(m);
+    return el('td', { title: label ? `${m.sdkName} ${m.sdkVersion}` : 'This client did not send its TelemetryKit version' }, label || '–');
+  }
+
   // quiet: an auto refresh, which leaves the form alone and swaps the table only once the new page has arrived
   async function list(state, seq, signal, { quiet = false } = {}) {
     if (!quiet) {
@@ -1690,7 +1696,7 @@
       `${total} ${state.kept ? 'kept' : 'recorded'} session${total === 1 ? '' : 's'}${state.user ? ` for user ${state.user}` : ''} (deleted after ${data.retentionDays ?? '?'} days unless kept, up to ${data.maxKeepDays ?? '?'} days)`,
     );
 
-    const head = el('tr', {}, ...['Started', 'Session', 'User', 'App', 'Platform', 'Env', 'Duration', 'Size', 'Kept'].map(h => el('th', {}, h)));
+    const head = el('tr', {}, ...['Started', 'Session', 'User', 'App', 'TelemetryKit', 'Platform', 'Env', 'Duration', 'Size', 'Kept'].map(h => el('th', {}, h)));
     let bodyRows;
     if (sessions.length > 0) {
       bodyRows = sessions.map(m =>
@@ -1701,6 +1707,7 @@
           el('td', { class: 'mono' }, spaLink(buildQuery({ ...state, session: m.sessionId }), m.sessionId)),
           el('td', { class: 'mono' }, spaLink(`?user=${encodeURIComponent(m.userId)}`, m.userId)),
           el('td', {}, `${m.app || ''} ${m.version || ''}`.trim()),
+          sdkCell(m),
           el('td', {}, m.platform || ''),
           el('td', {}, m.environment || ''),
           el('td', { class: 'num' }, duration(m)),
@@ -1715,14 +1722,14 @@
           {},
           el(
             'td',
-            { colspan: '9', class: 'empty-cell' },
+            { colspan: '10', class: 'empty-cell' },
             `Page ${state.page} is past the end (${data.totalPages} page${data.totalPages === 1 ? '' : 's'}). `,
             spaLink(buildQuery({ ...state, page: data.totalPages }, { includeSession: false }), `Go to page ${data.totalPages}`),
           ),
         ),
       ];
     } else {
-      bodyRows = [el('tr', {}, el('td', { colspan: '9', class: 'empty-cell' }, 'No recorded sessions match the current filters.'))];
+      bodyRows = [el('tr', {}, el('td', { colspan: '10', class: 'empty-cell' }, 'No recorded sessions match the current filters.'))];
     }
 
     $('list').replaceChildren(

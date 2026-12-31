@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import '../public/session-logs.js';
-import { deviceMeta } from '../lib.js';
+import { deviceMeta, sdkMeta } from '../lib.js';
 
 const D = globalThis.ReplayDevice;
 const WF = globalThis.ReplayWireframe;
@@ -14,6 +14,13 @@ test('deviceMeta keeps the known values only', () => {
   assert.deepEqual(deviceMeta({ formFactor: 'watch', screenShape: 'round' }), { formFactor: 'watch', screenShape: 'round' });
   assert.deepEqual(deviceMeta({ formFactor: '<b>', screenShape: ['round'] }), {});
   assert.deepEqual(deviceMeta(null), {});
+});
+
+test('sdkMeta keeps a library name and version, or neither', () => {
+  assert.deepEqual(sdkMeta({ sdkName: 'telemetrykit-swift', sdkVersion: '0.12.1' }), { sdkName: 'telemetrykit-swift', sdkVersion: '0.12.1' });
+  for (const bad of [null, {}, { sdkName: 'telemetrykit-swift' }, { sdkVersion: '1' }, { sdkName: '<b>', sdkVersion: '1' }, { sdkName: 'x', sdkVersion: ['1'] }, { sdkName: 'x', sdkVersion: '1'.repeat(65) }]) {
+    assert.deepEqual(sdkMeta(bad), {});
+  }
 });
 
 test('deviceFrame: a watch by its form factor, round or square', () => {

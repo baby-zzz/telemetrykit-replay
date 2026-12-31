@@ -359,7 +359,15 @@
 
   root.ReplayButtons = { buttonPresses, pressesBetween, buttonClass };
 
-  root.SessionLogs = { parseLogfmt, parseFaroTimestamp, toEntries, currentIndex, buildLokiUrl, buildQuery, exploreUrl, lokiUidOf, logSelectorOf, grafanaBaseOf, DEFAULT_LOKI_UID, DEFAULT_LOG_SELECTOR, validSessionId, formatOffset, typeValue, toDetail, detailTokens, DETAIL_PREFIXES, MAX_LINES, PAD_MS };
+  // the recording library of a session: a TelemetryKit client's version, another library with its name, '' when not sent;
+  // inline: the piece of the player's header, with the name and a separator
+  function sdkLabel(meta, inline = false) {
+    if (!meta?.sdkName || !meta.sdkVersion) return '';
+    if (inline) return `${meta.sdkName} ${meta.sdkVersion} · `;
+    return meta.sdkName.startsWith('telemetrykit-') ? meta.sdkVersion : `${meta.sdkName} ${meta.sdkVersion}`;
+  }
+
+  root.SessionLogs = { sdkLabel, parseLogfmt, parseFaroTimestamp, toEntries, currentIndex, buildLokiUrl, buildQuery, exploreUrl, lokiUidOf, logSelectorOf, grafanaBaseOf, DEFAULT_LOKI_UID, DEFAULT_LOG_SELECTOR, validSessionId, formatOffset, typeValue, toDetail, detailTokens, DETAIL_PREFIXES, MAX_LINES, PAD_MS };
 
   // ---- Brand asset matching and CDN assets for the recording's own CSS (window.ReplayAssets) ----
   // An asset entry may give an https "url" (a CDN) instead of a file. The recording's CSS can name resources a browser

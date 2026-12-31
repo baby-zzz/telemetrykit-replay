@@ -165,10 +165,12 @@ test('ingest: a watch session keeps its form factor and screen shape', async () 
       headers: { Authorization: `Bearer ${jwt(good())}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId, app: 'baby-zzz', version: '1', platform: 'wearos', environment: 'development', ...device }),
     });
-    assert.equal((await start('watch001', { formFactor: 'watch', screenShape: 'round' })).status, 200);
+    assert.equal((await start('watch001', { formFactor: 'watch', screenShape: 'round', sdkName: 'telemetrykit-android', sdkVersion: '0.13.0' })).status, 200);
     assert.equal((await start('watch002', { formFactor: 'toaster', screenShape: 7 })).status, 200);
     const [known, unknown] = ['watch001', 'watch002'].map(id => store.index.get(id));
     assert.deepEqual([known.platform, known.formFactor, known.screenShape], ['wearos', 'watch', 'round']);
+    assert.deepEqual([known.sdkName, known.sdkVersion], ['telemetrykit-android', '0.13.0']);
+    assert.equal('sdkVersion' in unknown, false);
     assert.deepEqual([unknown.formFactor, unknown.screenShape], [undefined, undefined]);
   });
 });

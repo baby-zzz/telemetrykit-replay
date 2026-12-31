@@ -238,3 +238,12 @@ test('ReplayTime: relative ranges resolve against the time of each request', () 
   assert.ok(isRelativeTime('now-24h') && isRelativeTime('now'));
   assert.ok(!isRelativeTime('now+1h') && !isRelativeTime('2026-12-01') && !isRelativeTime(null));
 });
+
+test('sdkLabel: the version of a TelemetryKit client, the name too for another library, nothing when not sent', () => {
+  const swift = { sdkName: 'telemetrykit-swift', sdkVersion: '0.12.1' };
+  assert.equal(SL.sdkLabel(swift), '0.12.1');
+  assert.equal(SL.sdkLabel(swift, true), 'telemetrykit-swift 0.12.1 · ');
+  assert.equal(SL.sdkLabel({ sdkName: 'other', sdkVersion: '2' }), 'other 2');
+  assert.equal(SL.sdkLabel({ app: 'demo' }), '');
+  assert.equal(SL.sdkLabel({ app: 'demo' }, true), '');
+});

@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { config, sampled, sampleRateForIssuer, signUploadToken, verifyUploadToken, JwtVerifier, checkChunk, corsHeaders, adminAuthorized, secretMatches, keepUntil, keepReason, deviceMeta, SESSION_ID_RE } from './lib.js';
+import { config, sampled, sampleRateForIssuer, signUploadToken, verifyUploadToken, JwtVerifier, checkChunk, corsHeaders, adminAuthorized, secretMatches, keepUntil, keepReason, deviceMeta, sdkMeta, SESSION_ID_RE } from './lib.js';
 
 const gunzip = promisify(zlib.gunzip);
 
@@ -351,6 +351,7 @@ export function createApp(cfg, { store, verifier, key = crypto.randomBytes(32), 
         platform: str(body.platform),
         environment: str(body.environment),
         ...deviceMeta(body),
+        ...sdkMeta(body),
         createdAt: now,
         updatedAt: now,
         bytes: 0,

@@ -73,6 +73,12 @@ export function sampleRateForIssuer(cfg, issuer) {
 const FORM_FACTORS = new Set(['phone', 'tablet', 'watch', 'desktop']);
 const SCREEN_SHAPES = new Set(['round', 'square']);
 
+/** The optional `sdkName` and `sdkVersion` of a session request: the library that made the recording. Bad values are left out. */
+export function sdkMeta(body) {
+  const ok = v => typeof v === 'string' && /^[\w@][\w.\-+/@]{0,63}$/.test(v);
+  return ok(body?.sdkName) && ok(body?.sdkVersion) ? { sdkName: body.sdkName, sdkVersion: body.sdkVersion } : {};
+}
+
 /** The recording device's optional `formFactor` and `screenShape` of a session request; unknown values are left out. */
 export function deviceMeta(body) {
   const out = {};
