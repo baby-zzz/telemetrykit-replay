@@ -36,6 +36,8 @@ const ASSET_TYPES = {
   '.png': 'image/png',
   '.webp': 'image/webp',
 };
+// Movements the player can add to an element the recording holds standing still
+const ASSET_MOTIONS = new Set(['bounce']);
 const ASSET_FITS = new Set(['contain', 'cover', 'fill', 'scale-down', 'none']);
 const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const validAssetKey = key => ASSET_KEY_RE.test(key) && !RESERVED_KEYS.has(key);
@@ -82,6 +84,10 @@ function parseAssetEntry(entry, { themed = true } = {}) {
   if (entry.icon !== undefined) {
     if (typeof entry.icon !== 'string' || !ASSET_ICON_RE.test(entry.icon)) return null;
     out.icon = entry.icon;
+  }
+  if (entry.motion !== undefined) {
+    if (!themed || !ASSET_MOTIONS.has(entry.motion)) return null;
+    out.motion = entry.motion;
   }
   const styleChecks = [
     ['background', BG_VAL_RE],

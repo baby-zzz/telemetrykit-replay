@@ -850,7 +850,10 @@
         }
       }
     }
-    return events;
+    return window.ReplayWireframe.applyMotions(events, a => {
+      const key = a['data-tk-id'];
+      return key && Object.prototype.hasOwnProperty.call(assetMap || {}, key) ? assetMap[key]?.motion : null;
+    });
   };
 
   const isKept = m => Boolean(m.keepUntil) && Date.parse(m.keepUntil) > Date.now();

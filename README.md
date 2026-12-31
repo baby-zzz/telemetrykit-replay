@@ -323,7 +323,8 @@ An entry's fields:
 | `url`, `fit` | Instead of `file`: an https address, for example a CDN. On a blocked element it is the picture. It also replaces resources in the recording's own CSS that a browser cannot load, such as an Electron window's `url(app://bundle/assets/Icons-Regular-Db9RwDq_.woff2)`: those are looked up by their file name without the build hash (key `Icons-Regular`), and `{ext}` in the entry's `url` stands for the recorded extension. Pin the CDN version to the one the app ships |
 | `icon`, `background`, `color`, `border`, `borderRadius` | An icon from the player's set and the element's styles. On an element that cannot hold a child (a blocked `<img>`) the icon is drawn as its background |
 | `classes` | CSS class names. A blocked element that names no `data-tk-asset` / `data-tk-id` entry gets this one when it, or its parent, has one of these classes. Useful for recordings made before the app tagged its images |
-| `light`, `dark` | Icon and styles for recordings in that theme (not `file`, `url` or `classes`) |
+| `motion` | `bounce`: the element (named by its `data-tk-id`) hops three times when it appears, for example an arrow that asks to scroll. A native recording is a series of still pictures and catches such a movement only by chance |
+| `light`, `dark` | Icon and styles for recordings in that theme (not `file`, `url`, `motion` or `classes`) |
 
 A `url` entry makes every viewer's browser load that address from its host when it plays a recording that uses it. The standalone player page's Content Security Policy admits only the origins that `url` entries name, for images and fonts; inside Grafana, Grafana's own policy applies. The Assets page names a `url` entry's host but does not load it.
 

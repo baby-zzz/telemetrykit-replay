@@ -748,7 +748,7 @@ define(['@grafana/data', '@grafana/runtime', '@grafana/ui', 'react'], function (
       h(
         'p',
         null,
-        'Each key is the data-tk-asset or data-tk-id of an element in the app. Fields: file and fit (contain, cover, fill, scale-down, none), icon, background, color, border, borderRadius. Instead of a file, url names an https address (a CDN); "{ext}" in it stands for the extension of the recorded resource it replaces (fonts in the recording\'s CSS, looked up by file name without the build hash). classes (a list of CSS class names) also matches blocked elements with one of those classes, or whose parent has one. "light" and "dark" change the icon and styles for recordings in that theme.',
+        'Each key is the data-tk-asset or data-tk-id of an element in the app. Fields: file and fit (contain, cover, fill, scale-down, none), icon, background, color, border, borderRadius, motion (bounce). Instead of a file, url names an https address (a CDN); "{ext}" in it stands for the extension of the recorded resource it replaces (fonts in the recording\'s CSS, looked up by file name without the build hash). classes (a list of CSS class names) also matches blocked elements with one of those classes, or whose parent has one. "light" and "dark" change the icon and styles for recordings in that theme.',
       ),
       rows.length ? h('table', { style: tableStyle }, h('tbody', null, rows.map(entryRow))) : h('p', { style: { opacity: 0.7 } }, 'No entries yet.'),
       h(

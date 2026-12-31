@@ -125,6 +125,9 @@ describe('static assets API and serving', () => {
           'bad-themed-nested': { icon: 'add', light: { dark: { color: '#fff' } } },
           'bad-icon-chars': { icon: 'back;evil' },
           'bad-icon-len': { icon: 'a'.repeat(33) },
+          'valid-motion': { icon: 'chevron-down', motion: 'bounce' },
+          'bad-motion': { icon: 'add', motion: 'x 1s; color: red' },
+          'bad-themed-motion': { icon: 'add', dark: { motion: 'bounce' } },
           'bad-bg-semicolon': { icon: 'back', background: '#fff; color: red' },
           'bad-bg-url': { background: 'url(https://evil.example/a.png)' },
           'bad-color-expr': { color: 'expression(alert(1))' },
@@ -151,6 +154,7 @@ describe('static assets API and serving', () => {
           borderRadius: '12px 12px 0 0',
         },
         'valid-themed': { icon: 'add', background: '#fffbb9', light: { background: '#2e063d', color: '#ffffff' }, dark: { icon: 'close' } },
+        'valid-motion': { icon: 'chevron-down', motion: 'bounce' },
       });
     });
   });

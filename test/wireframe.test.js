@@ -127,3 +127,28 @@ test('APPLE_CSS: no outline around a button with a background of its own, no dis
   assert.ok(WF.APPLE_CSS.includes('.tk-icon.tk-has-icon{background:transparent;}'));
   assert.doesNotMatch(WF.APPLE_CSS, /tk-switch|tk-row/);
 });
+
+test('applyMotions: a hop starts when the element appears, goes on across snapshots and rests at the lowest place', () => {
+  const at = (timestamp, top, extra = []) => ({
+    type: 2,
+    timestamp,
+    data: { node: { type: 2, attributes: {}, childNodes: [{ type: 3, isStyle: true, textContent: '.tk-node{}' }, ...(top === null ? [] : [{ type: 2, attributes: { 'data-tk-id': 'hint', style: `position:fixed;left:1px;top:${top}px;` }, childNodes: [] }]), ...extra] } },
+  });
+  const other = { type: 2, attributes: { 'data-tk-id': 'still', style: 'top:5px;' }, childNodes: [] };
+  const events = [at(1000, 211, [other]), at(1400, 201), at(3000, null), at(9000, 211), { type: 3, timestamp: 9100, data: {} }];
+  WF.applyMotions(events, a => (a['data-tk-id'] === 'hint' ? 'bounce' : null));
+  const style = i => events[i].data.node.childNodes[1].attributes.style;
+  assert.equal(style(0), 'position:fixed;left:1px;top:211px;;animation: tk-bounce 1680ms 0ms both;');
+  assert.equal(style(1), 'position:fixed;left:1px;top:211px;;animation: tk-bounce 1680ms -400ms both;');
+  assert.equal(style(3), 'position:fixed;left:1px;top:211px;;animation: tk-bounce 1680ms 0ms both;', 'it was gone: a new hop');
+  assert.equal(other.attributes.style, 'top:5px;');
+  assert.match(events[0].data.node.childNodes[0].textContent, /@keyframes tk-bounce\{/);
+  assert.equal(events[2].data.node.childNodes[0].textContent, '.tk-node{}');
+});
+
+test('applyMotions: an unknown movement and an element without a place are left alone', () => {
+  const node = { type: 2, attributes: { 'data-tk-id': 'a', style: 'top:5px;' }, childNodes: [{ type: 2, attributes: { 'data-tk-id': 'b', style: 'left:1px;' }, childNodes: [] }] };
+  WF.applyMotions([{ type: 2, timestamp: 1, data: { node } }], a => (a['data-tk-id'] === 'a' ? 'constructor' : 'bounce'));
+  assert.equal(node.attributes.style, 'top:5px;');
+  assert.equal(node.childNodes[0].attributes.style, 'left:1px;');
+});

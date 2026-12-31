@@ -672,7 +672,48 @@
     '.tk-node.tk-button:not([style*=";color:"]){color:inherit;}' +
     '.tk-node.tk-icon.tk-has-icon{background:transparent;}.tk-node.tk-icon::before{display:none;}';
 
-  root.ReplayWireframe = { wireframeCss, APPLE_CSS, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, isMultiline, iconColor, isFullScreen, headerBand, isTextButton };
+  // Three hops, the last one half as high; the distances are the element's own height, so it fits any size
+  const HOP_EASE = 'animation-timing-function:cubic-bezier(.4,0,.2,1);';
+  const MOTION_CSS = `@keyframes tk-bounce{0%,33.33%,66.67%,100%{transform:none;${HOP_EASE}}16.67%,50%{transform:translateY(-89%);${HOP_EASE}}83.33%{transform:translateY(-44.5%);${HOP_EASE}}}`;
+  const MOTIONS = { bounce: 'tk-bounce 1680ms' };
+  // An element that moves while it shows (motionOf(attributes) names the movement) is recorded at a few odd moments of it.
+  // Its movement starts at the first snapshot that has it, goes on through the next ones, and starts anew after one without
+  // it. It stands where it was lowest: the others caught it in the air.
+  function applyMotions(events, motionOf) {
+    const running = new Map();
+    const settle = run => {
+      const rest = Math.max(...run.map(r => r.top));
+      for (const r of run) {
+        r.attributes.style = `${r.attributes.style.replace(/(^|;)(\s*top\s*:\s*)-?[\d.]+px/i, `$1$2${rest}px`)};animation: ${MOTIONS[r.motion]} ${run[0].at - r.at}ms both;`;
+      }
+    };
+    for (const e of events) {
+      if (e.type !== 2 || !e.data?.node) continue;
+      const seen = new Map();
+      let sheet = null;
+      const walk = n => {
+        const a = n.type === 2 ? n.attributes : null;
+        if (a?._cssText?.includes?.('.tk-node{')) sheet = { get: () => a._cssText, set: v => (a._cssText = v) };
+        if (n.type === 3 && n.textContent?.includes?.('.tk-node{')) sheet = { get: () => n.textContent, set: v => (n.textContent = v) };
+        const motion = a && motionOf(a);
+        const top = a && Object.hasOwn(MOTIONS, motion || '') ? parseFloat(/(?:^|;)\s*top\s*:\s*(-?[\d.]+)px/i.exec(a.style || '')?.[1]) : NaN;
+        if (Number.isFinite(top) && !seen.has(a['data-tk-id'])) seen.set(a['data-tk-id'], { attributes: a, motion, top, at: e.timestamp });
+        for (const c of n.childNodes || []) walk(c);
+      };
+      walk(e.data.node);
+      if (seen.size && sheet) sheet.set(sheet.get() + MOTION_CSS);
+      for (const [id, run] of running) {
+        if (seen.has(id)) continue;
+        settle(run);
+        running.delete(id);
+      }
+      for (const [id, r] of seen) running.set(id, [...(running.get(id) || []), r]);
+    }
+    for (const run of running.values()) settle(run);
+    return events;
+  }
+
+  root.ReplayWireframe = { applyMotions, wireframeCss, APPLE_CSS, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, isMultiline, iconColor, isFullScreen, headerBand, isTextButton };
 
   // ---- Gestures on the screen (window.ReplayGestures): from rrweb's touch events to moving fingers ----
   // A gesture lasts from the first finger down until none is left. `pointer` tells the fingers apart; recordings from
