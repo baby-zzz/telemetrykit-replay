@@ -656,11 +656,13 @@
 
   /**
    * For recordings of TelemetryKit for Swift: no outline around a button that recorded its own background, none behind an
-   * icon the player draws. Apple's switches and rows are not Material's, so `wireframeCss` is not for them.
+   * icon the player draws, no grey dot over an app's own picture. A button without a recorded background gets a faint
+   * neutral one: the encoder's blue is in no app. Apple's switches and rows are not Material's, so `wireframeCss` is not for them.
    */
   const APPLE_CSS =
-    '.tk-node.tk-button[style*="background:"]:not([style*="border:"]){border:none;}' +
-    '.tk-node.tk-icon.tk-has-icon{background:transparent;}.tk-node.tk-icon.tk-has-icon::before{display:none;}';
+    '.tk-node.tk-button:not([style*="background:"]){background:rgba(148,163,184,.18);}.tk-node.tk-button:not([style*="border:"]){border:none;}' +
+    '.tk-node.tk-button:not([style*=";color:"]){color:inherit;}' +
+    '.tk-node.tk-icon.tk-has-icon{background:transparent;}.tk-node.tk-icon::before{display:none;}';
 
   root.ReplayWireframe = { wireframeCss, APPLE_CSS, fixedBox, isChipRow, isPanel, buttonIconStyle, indicatorCentre, parseColor, luminance, inlineProp, isMultiline, iconColor, isFullScreen, headerBand, isTextButton };
 

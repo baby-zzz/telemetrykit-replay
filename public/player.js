@@ -457,6 +457,7 @@
       ['path', { d: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9', fill: 'currentColor' }],
       ['path', { d: 'M13.73 21a2 2 0 0 1-3.46 0' }],
     ],
+    'settings-filled': [['path', { d: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z', fill: 'currentColor', stroke: 'none' }]],
     'moon-filled': [['path', { d: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z', fill: 'currentColor' }]],
     moon: [['path', { d: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z' }]],
     'do-not-disturb': [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M7.5 12h9' }]],
@@ -674,6 +675,8 @@
       a._cssText += `/*tk-fidelity*/${window.ReplayWireframe.APPLE_CSS}`;
     }
     if (a) {
+      // chevron_down for chevron-down: an app may name its icons with underscores
+      if (typeof a['data-tk-icon'] === 'string' && !Object.prototype.hasOwnProperty.call(ICONS, a['data-tk-icon'])) a['data-tk-icon'] = a['data-tk-icon'].replaceAll('_', '-');
       const classes = classList(a);
       const isBlocked = Boolean(a.rr_width) || classes.includes('tk-blocked');
       if (classes.includes('tk-text') && window.ReplayWireframe.isMultiline(a.style)) a.style = `${a.style};white-space: normal !important;line-height: 1.2 !important;`;
@@ -721,8 +724,9 @@
       // an icon in a button keeps the colour the node records, else contrasts with the button's own background
       const autoIconColor = !asset?.color && (iconKey || iconChild) && !isRing ? WF.iconColor(a.style) : null;
       if (iconChild && autoIconColor) a.style = `${a.style || ''};color: ${autoIconColor} !important;`;
-      // an icon node inside a button takes the button's colour, not the stylesheet's faint default
-      if (directIcon && !asset?.color && parentClasses.includes('tk-button')) a.style = `${a.style || ''};color: inherit !important;`;
+      // an icon node inside a button takes the button's colour, not the stylesheet's faint default, unless it records its own size and colour
+      const ownSymbol = classes.includes('tk-icon') && WF.inlineProp(a.style, 'font-size') && WF.inlineProp(a.style, 'color');
+      if (directIcon && !asset?.color && !ownSymbol && parentClasses.includes('tk-button')) a.style = `${a.style || ''};color: inherit !important;`;
       if (autoSpinner) a.style = `${a.style || ''};background: transparent !important; border: none !important; color: #9aa0a6 !important;`;
       if (isRing) a.style = `${a.style || ''};box-shadow: none !important; display: flex !important; align-items: center !important; justify-content: center !important;`;
 
@@ -778,10 +782,18 @@
           // an icon node as small as an icon is the picture itself; a larger one is a touch target around it
           const iconBox = directIcon && classes.includes('tk-icon') ? window.ReplayWireframe.fixedBox(a.style) : null;
           const pictureOnly = Boolean(iconBox) && Math.max(iconBox.width, iconBox.height) <= 26;
-          const svgStyle = isRing
+          // an icon node that records its size as a font size is a symbol of that size
+          const symbolSize = directIcon && classes.includes('tk-icon') ? parseFloat(window.ReplayWireframe.inlineProp(a.style, 'font-size')) : NaN;
+          // the button's label is its own text (TelemetryKit for Swift on watchOS): the icon stands before it, as large as the text
+          const beforeText = !textChild && classes.includes('tk-button') && (node.childNodes || []).some(c => c.type === 3 && c.textContent?.trim());
+          const svgStyle = isRing && !(symbolSize > 0)
             ? 'width: 70%; height: 70%; display: block; flex-shrink: 0; pointer-events: none;'
             : beside
             ? beside
+            : beforeText
+            ? 'width: 1.2em; height: 1.2em; margin-right: .3em; display: block; flex-shrink: 0; pointer-events: none;'
+            : symbolSize > 0
+            ? `width: ${symbolSize}px; height: ${symbolSize}px; display: block; flex-shrink: 0; pointer-events: none;`
             : isTabWithText
             ? `position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: 24px; height: 24px; display: block; pointer-events: none;${tabColor ? ` color: ${tabColor};` : ''}`
             : pictureOnly
@@ -789,7 +801,7 @@
             : 'width: 22px; height: 22px; max-width: 72%; max-height: 72%; display: block; flex-shrink: 0; pointer-events: none;';
           const svgColor = autoIconColor && !isTabWithText ? ` color: ${autoIconColor};` : '';
           const svg = makeIconSvgNode(iconKey, nextId, svgStyle + svgColor);
-          if (svg) node.childNodes = [...(node.childNodes || []), svg];
+          if (svg) node.childNodes = beforeText ? [svg, ...node.childNodes] : [...(node.childNodes || []), svg];
           if (classes.includes('tk-id') && !classes.includes('tk-tab') && !hasTextChild(node)) {
             a.class = classList(a).filter(c => c !== 'tk-id').join(' ');
           }

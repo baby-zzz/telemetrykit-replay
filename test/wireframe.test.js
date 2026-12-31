@@ -121,7 +121,9 @@ test('isMultiline: a text box two lines high for its font wraps, one line does n
 });
 
 test('APPLE_CSS: no outline around a button with a background of its own, no disc behind a drawn icon, no Material rules', () => {
-  assert.ok(WF.APPLE_CSS.includes('.tk-button[style*="background:"]:not([style*="border:"]){border:none;}'));
+  assert.ok(WF.APPLE_CSS.includes('.tk-button:not([style*="border:"]){border:none;}'));
+  assert.ok(WF.APPLE_CSS.includes('.tk-button:not([style*="background:"]){background:rgba(148,163,184,.18);}'));
+  assert.ok(WF.APPLE_CSS.includes('.tk-icon::before{display:none;}'));
   assert.ok(WF.APPLE_CSS.includes('.tk-icon.tk-has-icon{background:transparent;}'));
   assert.doesNotMatch(WF.APPLE_CSS, /tk-switch|tk-row/);
 });

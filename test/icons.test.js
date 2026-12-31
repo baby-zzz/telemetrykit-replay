@@ -22,7 +22,7 @@ test('every icon the README lists has a glyph in the player', () => {
 });
 
 test('the glyphs the native libraries name for Material icons are all drawn', () => {
-  for (const key of ['headphones', 'picture-in-picture', 'flashlight', 'warning', 'camera-switch', 'fullscreen', 'volume-up', 'volume-down', 'lock-open', 'chevron-left', 'bell-filled', 'moon-filled', 'logout', 'play-circle', 'photo-camera']) {
+  for (const key of ['headphones', 'picture-in-picture', 'flashlight', 'warning', 'camera-switch', 'fullscreen', 'volume-up', 'volume-down', 'lock-open', 'chevron-left', 'bell-filled', 'moon-filled', 'settings-filled', 'logout', 'play-circle', 'photo-camera']) {
     assert.ok(defined(key), key);
   }
 });
@@ -54,4 +54,10 @@ test('the control bar sets its own colours, not the light text of a dark page on
 
 test("the player adds its rules to a stylesheet the recording carries as _cssText (TelemetryKit for Swift)", () => {
   assert.match(player, /a\._cssText \+= `\/\*tk-fidelity\*\/\$\{window\.ReplayWireframe\.APPLE_CSS\}`/);
+});
+
+test('an icon in a button with a text of its own stands before it, a symbol has the size it records, underscores in a name are hyphens', () => {
+  assert.match(player, /beforeText \? \[svg, \.\.\.node\.childNodes\]/);
+  assert.match(player, /symbolSize > 0\s*\? `width: \$\{symbolSize\}px; height: \$\{symbolSize\}px;/);
+  assert.match(player, /\['data-tk-icon'\]\.replaceAll\('_', '-'\)/);
 });
