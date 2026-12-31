@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] - 2026-12-31
+
+### Added
+- the session list and the player show the TelemetryKit version that recorded
+- an element can hop when it appears (motion: bounce in assets.json)
+
+### Fixed
+- Apple recordings without made-up outlines and discs, wrapped texts, filled bell and moon, no mouse pointer
+- Apple buttons without made-up colours, an icon before the button's text, symbols in their recorded size
+
 ## [0.9.1] - 2026-12-31
 
 ### Fixed
