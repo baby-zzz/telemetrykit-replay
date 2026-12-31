@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] - 2026-12-31
+
+### Fixed
+- the round watch always has its button above the crown, and a ring that stands still
+- volume-down, lock-open, chevron-left and connection quality icons, and no disc behind an icon
+
 ## [0.9.0] - 2026-12-30
 
 ### Added
