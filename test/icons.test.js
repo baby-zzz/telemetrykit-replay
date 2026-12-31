@@ -10,7 +10,7 @@ const documented = () => {
   const line = readme.split('\n').find(l => l.startsWith('Built-in icon names'));
   assert.ok(line, 'the README lists the built-in icon names');
   const names = [...line.split('. ')[0].matchAll(/`([a-z0-9-]+)`/g)].map(m => m[1]);
-  return names.filter(n => !/^(data-tk-icon|icon)$/.test(n));
+  return names.filter(n => !/^(data-tk-icon|icon|signal-\d)$/.test(n));
 };
 
 const defined = key => new RegExp(`(?:^|\\s)(?:'${key}'|${key}):\\s*\\[|ICONS(?:\\['${key}'\\]|\\.${key})\\s*=`, 'm').test(player);
@@ -22,7 +22,7 @@ test('every icon the README lists has a glyph in the player', () => {
 });
 
 test('the glyphs the native libraries name for Material icons are all drawn', () => {
-  for (const key of ['headphones', 'picture-in-picture', 'flashlight', 'warning', 'camera-switch', 'fullscreen', 'volume-up', 'logout', 'play-circle', 'photo-camera']) {
+  for (const key of ['headphones', 'picture-in-picture', 'flashlight', 'warning', 'camera-switch', 'fullscreen', 'volume-up', 'volume-down', 'lock-open', 'chevron-left', 'logout', 'play-circle', 'photo-camera']) {
     assert.ok(defined(key), key);
   }
 });
@@ -34,6 +34,15 @@ test('an icon with no glyph is a soft disc without an outline, which would read 
   assert.match(rule, /border-radius:999px/);
   assert.doesNotMatch(rule, /solid/);
   assert.match(wireframe, /\.tk-icon:not\(\.tk-has-icon\)::before\{display:none/);
+});
+
+test('an icon with a glyph has no disc behind it, unless the recording gives it a background', () => {
+  // not !important: the inline background of an icon that has one of its own wins
+  assert.ok(wireframe.includes('.tk-node.tk-icon.tk-has-icon{background:transparent}'));
+});
+
+test('the connection quality has a glyph for none to four bars', () => {
+  assert.match(player, /for \(let bars = 0; bars <= 4; bars\+\+\)[\s\S]{0,400}ICONS\[`signal-\$\{bars\}`\]/);
 });
 
 test('the control bar sets its own colours, not the light text of a dark page on its white background', () => {
